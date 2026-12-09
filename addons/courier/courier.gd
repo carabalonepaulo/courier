@@ -51,6 +51,11 @@ const WebSocketTransportClient = preload("res://addons/courier/transport/websock
 ## WebSocket (TCP) server transport. Supports TLS via constructor arguments.
 const WebSocketTransportServer = preload("res://addons/courier/transport/websocket_server.gd")
 
+## Raw TCP client transport. Constructor: (secure := false, tls_client_options).
+const TcpTransportClient = preload("res://addons/courier/transport/tcp_client.gd")
+## Raw TCP server transport. Constructor: (secure := false, certificate, private_key).
+const TcpTransportServer = preload("res://addons/courier/transport/tcp_server.gd")
+
 
 ## Human-readable name for an [enum ErrorCode] value.
 static func error_name(code: int) -> String:

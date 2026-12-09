@@ -45,6 +45,13 @@ func poll_once(dt: float) -> bool:
 	return false
 
 
+## Releases frames queued during the last poll. Client/Server.poll() calls this
+## once per poll, after draining [method poll_once], so a send burst costs one
+## write instead of one per packet. The default is a no-op.
+func flush() -> void:
+	pass
+
+
 func send(_buf: PackedByteArray) -> void:
 	pass
 

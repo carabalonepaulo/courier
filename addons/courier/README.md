@@ -75,7 +75,8 @@ and [`examples/client_example.gd`](examples/client_example.gd).
 - **One-way `exec` and round-trip `invoke`**, both directions, concurrent.
 - **Namespaces** instead of node paths: `register(&"player", [jump])` exposes
   `"player.jump"`. Typed arguments, optional params, bound callables, lambdas.
-- **ENet and WebSocket (TLS)** transports included; custom transports supported.
+- **ENet, WebSocket and raw TCP (TLS)** transports included; custom transports
+  supported.
 - **Validated server**: handshake version, packet size/shape, function existence,
   argument count/types, task ownership, per-client limits and timeouts.
 - **No fixed task ceiling**: per-peer pools, monotonic ids, no id reuse.
@@ -181,6 +182,20 @@ Courier.EnetTransportServer.new()
 
 UDP with ENet reliable ordering. Good default for games.
 
+### TCP
+
+```gdscript
+Courier.TcpTransportClient.new()                        # tcp://
+Courier.TcpTransportClient.new(true)                    # tls:// (verified)
+Courier.TcpTransportClient.new(true, TLSOptions.client_unsafe())
+Courier.TcpTransportServer.new()                        # tcp://
+Courier.TcpTransportServer.new(true, cert, key)         # tls://
+```
+
+Raw TCP with 4-byte length framing. Use it for a persistent stream without
+WebSocket framing or when only TCP is available. Plain TCP is unencrypted;
+`secure = true` requires a certificate and key on the server.
+
 ### WebSocket
 
 ```gdscript
@@ -201,9 +216,10 @@ shutdown, 1 s fallback).
 
 Subclass `Courier.TransportClient` or `Courier.TransportServer`. They emit the
 connection/packet signals and expose `poll_once()` (one unit of work, returns
-whether it did anything), `send` and `close()`. `Client.poll()`/`Server.poll()`
-call `poll_once()` in a loop and own the time budget; a transport never sees a
-deadline. The exact contract is documented on the two base classes.
+whether it did anything), `send`, `flush()` and `close()`. `Client.poll()`/
+`Server.poll()` call `poll_once()` in a loop, own the time budget, and call
+`flush()` once at the end of each poll so queued sends leave in the same tick.
+The exact contract is documented on the two base classes.
 
 ## Security
 

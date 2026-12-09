@@ -73,15 +73,17 @@ func _make_deadline(budget_ms: float) -> int:
 
 
 ## Drains transport.poll_once() until it has no work or the deadline is reached.
-## This is the only place where the poll budget is enforced.
+## This is the only place where the poll budget is enforced. The transport is
+## flushed once afterwards, so queued sends leave in the same poll/tick.
 func _poll_transport(transport, dt: float, deadline_us: int) -> void:
 	var steps := 0
 	while steps < Protocol.MAX_POLL_STEPS:
 		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
+			break
 		if not transport.poll_once(dt):
-			return
+			break
 		steps += 1
+	transport.flush()
 
 
 ## [param request_owner] is optional. When set, it must expose

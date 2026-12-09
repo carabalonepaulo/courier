@@ -5,8 +5,8 @@ extends SceneTree
 ## Run with:
 ##   godot --headless --path . --script res://tests/run_tests.gd
 ##
-## The suite uses real ENet and WebSocket sockets on localhost, plus unit tests
-## for the registry and task pool. Results are written to tests/last_run.log.
+## The suite uses real ENet, WebSocket and TCP sockets on localhost, plus unit
+## tests for the registry and task pool. Results are written to tests/last_run.log.
 
 const Protocol = preload("res://addons/courier/core/protocol.gd")
 const Registry = preload("res://addons/courier/core/registry.gd")
@@ -57,6 +57,8 @@ func _run() -> void:
 	await test_websocket_clients()
 	await test_websocket_failure()
 	await test_websocket_tls()
+	await test_tcp()
+	await test_tcp_tls()
 
 	if failures == 0:
 		tlog("RESULT: PASS (%d checks)" % checks)
@@ -1098,5 +1100,122 @@ func test_websocket_tls() -> void:
 	if ready:
 		var result = await client.invoke(&"t.s_untyped", [1, "tls"], RPC_TIMEOUT)
 		check_eq(result, [1, "tls"], "wss invoke round trip")
+
+	await cleanup(server, client)
+
+
+func test_tcp() -> void:
+	test_start("tcp")
+	clear_errors()
+
+	var port := next_port()
+	var server_options := Courier.ServerOptions.new()
+	server_options.host = "127.0.0.1"
+	server_options.port = port
+	server_options.max_clients = 2
+
+	var server := Courier.Server.new(Courier.TcpTransportServer.new(), server_options)
+	server_ref = server
+	server.register(&"t", [
+		s_typed,
+		s_blob,
+		s_size,
+		s_echo_int,
+	])
+	server.error.connect(on_error)
+	check_eq(server.start(), OK, "tcp server starts")
+
+	var client_options := Courier.ClientOptions.new()
+	client_options.host = "127.0.0.1"
+	client_options.port = port
+	var client := Courier.Client.new(Courier.TcpTransportClient.new(), client_options)
+	client.register(&"t", [c_echo])
+	client.error.connect(on_error)
+
+	pump(server.poll.bind(0.0))
+	pump(client.poll.bind(0.0))
+	client.start()
+
+	var ready := await wait_until(func(): return client.is_ready(), 3000)
+	check(ready, "tcp client connects")
+	if ready:
+		var result = await client.invoke(&"t.s_typed", [7, "tcp"], RPC_TIMEOUT)
+		check_eq(result, "7:tcp", "tcp invoke round trip")
+
+		var blob = await client.invoke(&"t.s_blob", [60000], RPC_TIMEOUT)
+		check(blob is PackedByteArray and blob.size() == 60000, "tcp large response")
+
+		var payload := PackedByteArray()
+		payload.resize(60000)
+		var size = await client.invoke(&"t.s_size", [payload], RPC_TIMEOUT)
+		check_eq(size, 60000, "tcp large request")
+
+		var ids := server.clients()
+		check_eq(ids.size(), 1, "tcp server sees the client")
+		if not ids.is_empty():
+			var reversed = await server.invoke(ids[0], &"t.c_echo", ["down"], RPC_TIMEOUT)
+			check_eq(reversed, ["client", "down"], "tcp server invoke round trip")
+
+		var remaining := [64]
+		var bad := [0]
+		for i in 64:
+			_parallel_ws(client, i, remaining, bad)
+		var burst := await wait_until(func(): return remaining[0] == 0, 5000)
+		check(burst, "tcp parallel burst completes")
+		check_eq(bad[0], 0, "tcp parallel burst values")
+
+		await client.stop()
+		var removed := await wait_until(func(): return server.clients().is_empty(), 3000)
+		check(removed, "tcp disconnect is observed")
+
+	await cleanup(server, client)
+
+
+func test_tcp_tls() -> void:
+	test_start("tcp tls")
+	clear_errors()
+
+	var port := next_port()
+	var crypto := Crypto.new()
+	var key := crypto.generate_rsa(2048)
+	var certificate := crypto.generate_self_signed_certificate(key, "CN=localhost")
+	check(key != null and certificate != null, "tcp self-signed TLS certificate generated")
+	if key == null or certificate == null:
+		return
+
+	var server_options := Courier.ServerOptions.new()
+	server_options.host = "127.0.0.1"
+	server_options.port = port
+	server_options.max_clients = 2
+
+	var server := Courier.Server.new(
+		Courier.TcpTransportServer.new(true, certificate, key), server_options
+	)
+	server_ref = server
+	server.register(&"t", [s_untyped])
+	server.error.connect(on_error)
+	check_eq(server.start(), OK, "tls tcp server starts")
+
+	var client_options := Courier.ClientOptions.new()
+	client_options.host = "127.0.0.1"
+	client_options.port = port
+	var client := Courier.Client.new(
+		Courier.TcpTransportClient.new(true, TLSOptions.client_unsafe()), client_options
+	)
+	client.error.connect(on_error)
+
+	pump(server.poll.bind(0.0))
+	pump(client.poll.bind(0.0))
+	client.start()
+
+	var ready := await wait_until(func(): return client.is_ready(), 5000)
+	check(ready, "tls tcp client connects")
+	if ready:
+		var result = await client.invoke(&"t.s_untyped", [1, "tcp+tls"], RPC_TIMEOUT)
+		check_eq(result, [1, "tcp+tls"], "tls tcp invoke round trip")
+
+		await client.stop()
+		var removed := await wait_until(func(): return server.clients().is_empty(), 3000)
+		check(removed, "tls tcp disconnect is observed")
 
 	await cleanup(server, client)
