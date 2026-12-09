@@ -43,55 +43,57 @@ Godot 4.7.2 stable, headless, Windows 11, AMD Ryzen 9 5900X:
 
 ```text
 -- path -> ids (per outgoing call)
-legacy: one String.hash()          500000 ops      8.73 ms    17.45 ns/op
-v1 before cache: split + 2 hash    500000 ops    564.91 ms  1129.83 ns/op
-v1 cached: dict lookup             500000 ops    170.28 ms   340.56 ns/op
+legacy: one String.hash()          500000 ops      9.23 ms    18.45 ns/op
+v1 before cache: split + 2 hash    500000 ops    573.19 ms  1146.39 ns/op
+v1 cached: dict lookup             500000 ops    167.59 ms   335.17 ns/op
 
 -- registry lookup (per incoming/outgoing dispatch)
-legacy: direct flat Dictionary     500000 ops     39.76 ms    79.52 ns/op
-v1 actual Registry.lookup          500000 ops    147.96 ms   295.93 ns/op
-v1 hot dispatch (direct table)     500000 ops     78.81 ms   157.62 ns/op
-direct two-level (reference)       500000 ops     42.94 ms    85.87 ns/op
+legacy: direct flat Dictionary     500000 ops     41.03 ms    82.07 ns/op
+v1 actual Registry.lookup          500000 ops    153.09 ms   306.17 ns/op
+v1 hot dispatch (direct table)     500000 ops     80.23 ms   160.45 ns/op
+direct two-level (reference)       500000 ops     43.31 ms    86.63 ns/op
 
 -- packet shape check (INVOKE)
-helpers: Protocol.is_*             300000 ops    200.25 ms   667.49 ns/op
-inline: typeof == TYPE_*           300000 ops     62.65 ms   208.83 ns/op
+helpers: Protocol.is_*             300000 ops    192.31 ms   641.05 ns/op
+inline: typeof == TYPE_*           300000 ops     65.10 ms   216.99 ns/op
 
 -- argument validation (3 typed args)
-legacy: exact type loop            200000 ops     48.45 ms   242.24 ns/op
-v1: defaults/untyped/int->float    200000 ops    148.69 ms   743.47 ns/op
+legacy: exact type loop            200000 ops     49.98 ms   249.90 ns/op
+v1 general: float branch           200000 ops    151.66 ms   758.29 ns/op
+v1 simple: Registry.validate       200000 ops    126.76 ms   633.79 ns/op
+v1 simple: inline dispatch         200000 ops     89.03 ms   445.14 ns/op
 
 -- task acquire/release with 768 active
-legacy: Array.find(null)            20000 ops     56.98 ms  2849.00 ns/op
-v1: dict + free list               200000 ops    286.10 ms  1430.51 ns/op
+legacy: Array.find(null)            20000 ops     57.58 ms  2879.05 ns/op
+v1: dict + free list               200000 ops    293.45 ms  1467.23 ns/op
 
 -- release with a full free list (768 tasks)
-before: free.has(task) scan          2000 ops     24.32 ms 12162.00 ns/op
-after: pooled flag                  20000 ops     26.56 ms  1328.00 ns/op
+before: free.has(task) scan          2000 ops     24.96 ms 12479.00 ns/op
+after: pooled flag                  20000 ops     26.82 ms  1341.20 ns/op
 
 -- incoming INVOKE completion
-before: lambda + _finish()         200000 ops    112.13 ms   560.65 ns/op
-alternative: stored Callable       200000 ops     68.71 ms   343.53 ns/op
-after: direct field + null check   200000 ops     16.12 ms    80.61 ns/op
+before: lambda + _finish()         200000 ops    113.96 ms   569.80 ns/op
+alternative: stored Callable       200000 ops     68.37 ms   341.87 ns/op
+after: direct field + null check   200000 ops     16.02 ms    80.09 ns/op
 
 -- server response send path
-before: _is_ready + _send_raw      200000 ops    208.05 ms  1040.26 ns/op
-after: inlined _send_to_peer       200000 ops    164.60 ms   823.02 ns/op
+before: _is_ready + _send_raw      200000 ops    212.89 ms  1064.44 ns/op
+after: inlined _send_to_peer       200000 ops    167.79 ms   838.98 ns/op
 
 -- poll() expiry check with 512 pending tasks and no deadlines
-v1 before skip: scan active          5000 ops    229.85 ms 45969.20 ns/op
-v1: next_deadline skip            1000000 ops    187.47 ms   187.47 ns/op
+v1 before skip: scan active          5000 ops    232.23 ms 46445.40 ns/op
+v1: next_deadline skip            1000000 ops    190.92 ms   190.92 ns/op
 
 -- packet serialization (EXEC, 3 args)
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
 -- ENet loopback, Courier v1
-sequential x100: 696.81 ms, 6968.1 us/invoke, 144 invoke/s, bad=0
-parallel x128: 9.62 ms, 13311 invoke/s, bad=0
+sequential x100: 696.76 ms, 6967.6 us/invoke, 144 invoke/s, bad=0
+parallel x128: 9.51 ms, 13464 invoke/s, bad=0
 
 -- ENet loopback, legacy prototype
 sequential x100: 2076.77 ms, 20767.7 us/invoke, 48 invoke/s, bad=0
-parallel x128: 1773.14 ms, 72 invoke/s, bad=0
+parallel x128: 1773.19 ms, 72 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -118,6 +120,10 @@ process and will differ on a real network.
 - Packet shape checks went from ~667 ns (`Protocol.is_int/is_array/is_string`
   static calls) to ~209 ns (`typeof(...) == TYPE_*` inline). This runs on every
   received packet, so it was one of the widest wins.
+- Argument validation for fully typed functions went from ~743 ns to ~445 ns
+  through an inlined `simple` fast path in the dispatch. `Registry.validate`
+  alone is ~634 ns; the general path (float promotion/untyped) is still ~758 ns
+  because it keeps the extra branches.
 - The EXEC/INVOKE packet grew by 8 bytes because it carries two Variant ints
   instead of one. RESULT/ERROR packets are unchanged.
 - The ENet transport drains up to 256 events per `poll()` instead of one. This

@@ -86,7 +86,22 @@ func _dispatch_request(
 			_report(Protocol.ErrorCode.UNKNOWN_FUNCTION, message)
 		return
 
-	if not _registry.validate(info, args):
+	var args_valid := false
+	if info.simple:
+		# Inlined fast path: fully typed, no untyped parameters, no float
+		# promotion. This is the common case for game RPCs.
+		var count := args.size()
+		if count >= info.min_args and (info.max_args < 0 or count <= info.max_args):
+			args_valid = true
+			var types: Array = info.args_ty
+			for i in count:
+				if typeof(args[i]) != types[i]:
+					args_valid = false
+					break
+	else:
+		args_valid = _registry.validate(info, args)
+
+	if not args_valid:
 		var message := "invalid arguments for %s (got %d)" % [info.path, args.size()]
 		if action == Protocol.INVOKE:
 			_send_error(peer_id, task_id, Protocol.ErrorCode.INVALID_ARGUMENTS, message)

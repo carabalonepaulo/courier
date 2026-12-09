@@ -17,6 +17,7 @@ class MethodInfo extends RefCounted:
 	var min_args := 0
 	var max_args := 0
 	var vararg := false
+	var simple := true
 
 
 var _namespaces: Dictionary[int, Dictionary] = {}
@@ -107,14 +108,23 @@ static func _key(ns_id: int, fn_id: int) -> int:
 ## True when [param args] is acceptable for [param info]. Untyped parameters
 ## accept any value; ints are accepted where a float is expected.
 func validate(info: MethodInfo, args: Array) -> bool:
-	if args.size() < info.min_args:
+	var count := args.size()
+	if count < info.min_args:
 		return false
-	if info.max_args >= 0 and args.size() > info.max_args:
+	if info.max_args >= 0 and count > info.max_args:
 		return false
 
-	var checked := mini(args.size(), info.args_ty.size())
+	var types := info.args_ty
+	if info.simple:
+		# Fully typed, no untyped parameters and no float promotion.
+		for i in count:
+			if typeof(args[i]) != types[i]:
+				return false
+		return true
+
+	var checked := mini(count, types.size())
 	for i in checked:
-		var expected: int = info.args_ty[i]
+		var expected: int = types[i]
 		if expected == TYPE_NIL:
 			continue
 
@@ -182,15 +192,20 @@ func _make_method_info(fn: Callable, ns_text: String, method_name: String) -> Me
 			info.vararg = (int(entry["flags"]) & METHOD_FLAG_VARARG) != 0
 			info.max_args = -1 if info.vararg else max_args
 			info.min_args = clampi(total - defaults - bound, 0, max_args)
+			info.simple = not info.vararg
 
 			for i in range(bound, total):
-				info.args_ty.push_back(int(entry["args"][i]["type"]))
+				var arg_type := int(entry["args"][i]["type"])
+				info.args_ty.push_back(arg_type)
+				if arg_type == TYPE_NIL or arg_type == TYPE_FLOAT:
+					info.simple = false
 			return info
 
 	# Lambdas and other callables without introspectable metadata: validate the
 	# argument count only. get_argument_count() already excludes bound arguments.
 	var count := fn.get_argument_count()
 	info.vararg = false
+	info.simple = false
 	info.min_args = count
 	info.max_args = count
 	for i in count:

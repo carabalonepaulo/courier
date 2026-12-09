@@ -33,6 +33,8 @@ var _lookup_ns := 0
 var _lookup_fn := 0
 var _validate_registry := Registry.new()
 var _validate_info
+var _validate_simple_registry := Registry.new()
+var _validate_simple_info
 var _two_lookup := TwoLookup.new()
 var _flat_lookup := FlatLookup.new()
 var _flat_static_lookup := FlatStaticLookup.new()
@@ -174,6 +176,10 @@ func bench_echo(a: int, b: String, c: float) -> String:
 	return "%s:%s:%s" % [a, b, c]
 
 
+func bench_simple(a: int, b: String, c: int) -> String:
+	return "%s:%s:%s" % [a, b, c]
+
+
 # ---------------------------------------------------------------------------
 # Micro benchmarks
 # ---------------------------------------------------------------------------
@@ -209,6 +215,12 @@ func _setup_micro() -> void:
 	_validate_info = _validate_registry.lookup(
 		Protocol.namespace_id(&"bench"),
 		Protocol.function_id(&"bench_echo")
+	)
+
+	_validate_simple_registry.register(&"bench", [Callable(self, "bench_simple")])
+	_validate_simple_info = _validate_simple_registry.lookup(
+		Protocol.namespace_id(&"bench"),
+		Protocol.function_id(&"bench_simple")
 	)
 
 	_send_server = Courier.Server.new(Courier.TransportServer.new())
@@ -374,10 +386,37 @@ func mb_validate_new(n: int) -> int:
 	return acc
 
 
+func mb_validate_simple(n: int) -> int:
+	var args := [1, "x", 2]
+	var acc := 0
+	for i in n:
+		acc += 1 if _validate_simple_registry.validate(_validate_simple_info, args) else 0
+	return acc
+
+
+func mb_validate_inline_simple(n: int) -> int:
+	var info = _validate_simple_info
+	var args := [1, "x", 2]
+	var acc := 0
+	for i in n:
+		var count := args.size()
+		var valid: bool = count >= info.min_args and (info.max_args < 0 or count <= info.max_args)
+		if valid:
+			var types = info.args_ty
+			for j in count:
+				if typeof(args[j]) != types[j]:
+					valid = false
+					break
+		acc += 1 if valid else 0
+	return acc
+
+
 func _bench_validate() -> void:
 	tlog("-- argument validation (3 typed args)")
 	measure("legacy: exact type loop", 200000, mb_validate_old)
-	measure("v1: defaults/untyped/int->float", 200000, mb_validate_new)
+	measure("v1 general: float branch", 200000, mb_validate_new)
+	measure("v1 simple: Registry.validate", 200000, mb_validate_simple)
+	measure("v1 inline simple (target)", 200000, mb_validate_inline_simple)
 
 
 func mb_task_old(n: int) -> int:
