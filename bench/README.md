@@ -34,13 +34,19 @@ not shipped in the bundle.
 - **`poll()` expiry check** with 512 pending calls and no deadlines: scanning
   every task vs Courier's earliest-deadline skip.
 - **Packet serialization**: `var_to_bytes` and payload size for the same EXEC.
-- **ENet and WebSocket loopback**: sequential and parallel echo throughput,
-  plus the **max poll duration** observed per variant. Courier runs with the
-  default `poll_budget_ms = 2.0` and with the budget off. The prototype runs
-  three ways: its native one-event-per-`poll()` behavior, a drained loop bounded
-  by the same 2 ms budget, and a drained loop without a budget. The drained
-  variants poll until no packet was handled or the budget expires, which is the
-  same discipline Courier's `poll_once()` loop uses.
+- **TCP framing**: length-prefix encode and reassembly for 64 B and 60 KB
+  packets.
+- **Transport loopback** (ENet, WebSocket, raw TCP and TCP+TLS): sequential and
+  parallel echo throughput, plus the **max poll duration** observed per variant.
+  Courier runs with the default `poll_budget_ms = 2.0` and with the budget off.
+  The prototype runs three ways: its native one-event-per-`poll()` behavior, a
+  drained loop bounded by the same 2 ms budget, and a drained loop without a
+  budget. The drained variants poll until no packet was handled or the budget
+  expires, which is the same discipline Courier's `poll_once()` loop uses.
+- **Godot native `@rpc` control**: native RPC has no `invoke()`, so the
+  benchmark sends a request RPC and the server replies with a callback RPC
+  carrying the token and value — the same two-message round trip as Courier's
+  `INVOKE`/`RESULT`. It runs unbudgeted because native RPC has no budget.
 
 ## Sample result
 
@@ -107,6 +113,12 @@ v1: next_deadline check (inline)  1000000 ops     56.08 ms    56.08 ns/op
 -- packet serialization (EXEC, 3 args)
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
+-- TCP framing (encode + reassemble)
+tcp: encode 64 B                   500000 ops    184.37 ms   368.74 ns/op
+tcp: parse 64 B                    500000 ops    413.59 ms   827.18 ns/op
+tcp: encode 60 KB                   20000 ops    577.15 ms 28857.45 ns/op
+tcp: parse 60 KB                    20000 ops    862.92 ms 43145.85 ns/op
+
 -- ENet loopback, Courier v1 (poll budget 2.0 ms)
 new sequential poll: avg 91.1 us, max 181.0 us, n=201 (budget 2.0 ms)
 sequential x100: 696.80 ms, 6968.0 us/invoke, 144 invoke/s, bad=0
@@ -124,6 +136,36 @@ new sequential poll: avg 85.6 us, max 159.0 us, n=199 (budget 2.0 ms)
 sequential x100: 689.98 ms, 6899.8 us/invoke, 145 invoke/s, bad=0
 new parallel poll: avg 1631.3 us, max 5473.0 us, n=9 (budget 2.0 ms)
 parallel x256: 28.78 ms, 8895 invoke/s, bad=0
+
+-- TCP loopback, Courier v1 (poll budget 2.0 ms)
+new sequential poll: avg 96.4 us, max 152.0 us, n=201 (budget 2.0 ms)
+sequential x100: 696.86 ms, 6968.6 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 972.4 us, max 2721.0 us, n=9 (budget 2.0 ms)
+parallel x256: 27.74 ms, 9229 invoke/s, bad=0
+
+-- TCP loopback, Courier v1 (budget off)
+new sequential poll: avg 96.9 us, max 188.0 us, n=201 (budget off)
+sequential x100: 696.91 ms, 6969.1 us/invoke, 143 invoke/s, bad=0
+new parallel poll: avg 2704.7 us, max 3449.0 us, n=3 (budget off)
+parallel x256: 12.05 ms, 21238 invoke/s, bad=0
+
+-- TCP+TLS loopback, Courier v1 (poll budget 2.0 ms)
+new sequential poll: avg 96.6 us, max 155.0 us, n=201 (budget 2.0 ms)
+sequential x100: 696.92 ms, 6969.2 us/invoke, 143 invoke/s, bad=0
+new parallel poll: avg 971.0 us, max 2600.0 us, n=9 (budget 2.0 ms)
+parallel x256: 27.69 ms, 9244 invoke/s, bad=0
+
+-- TCP+TLS loopback, Courier v1 (budget off)
+new sequential poll: avg 103.0 us, max 181.0 us, n=201 (budget off)
+sequential x100: 692.28 ms, 6922.8 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 2865.0 us, max 3545.0 us, n=3 (budget off)
+parallel x256: 12.50 ms, 20482 invoke/s, bad=0
+
+-- ENet loopback, Godot native @rpc (no budget)
+native sequential poll: avg 52.3 us, max 111.0 us, n=201 (budget off)
+sequential x100: 696.92 ms, 6969.2 us/invoke, 143 invoke/s, bad=0
+native parallel poll: avg 1667.8 us, max 3381.0 us, n=5 (budget off)
+parallel x256: 13.95 ms, 18347 invoke/s, bad=0
 
 -- ENet loopback, legacy prototype (1 event/poll, no drain)
 legacy sequential poll: avg 45.2 us, max 195.0 us, n=601 (budget off)
@@ -145,8 +187,9 @@ parallel x256: 11.78 ms, 21730 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
-absolute guarantees. The end-to-end numbers are loopback ENet in a headless
-process and will differ on a real network.
+absolute guarantees. The end-to-end numbers are loopback transports in a headless
+process and will differ on a real network. The budgeted 256-parallel figure also
+depends on how many frames fit in each 2 ms slice (5–9 polls across runs).
 
 ## Reading the result
 
@@ -205,7 +248,33 @@ process and will differ on a real network.
   with max poll 159 µs. The WS suite also covers multiple clients, broadcast,
   disconnect, a 64-invoke burst, connection failure and `wss://` with a
   self-signed certificate.
-- **Shutdown**: WebSocket close is graceful. `close()` sends close frames and
-  `poll_once()` progresses the handshake/TLS shutdown; `closed` is emitted when
-  done or after a 1 s fallback. The suite awaits `stop()` while both peers keep
-  polling and exits without mbedtls shutdown errors.
+- **TCP**: raw TCP uses 4-byte length framing. A 64 B packet costs ~0.37 µs to
+  encode and ~0.83 µs to reassemble; a 60 KB packet costs ~28.9 µs and ~43.1 µs.
+  The first version flushed on every `send()` and polled the socket before
+  delivering a buffered frame: ~5.8k invoke/s and ~23.8 ms of poll CPU for the
+  256 batch. Batching writes — one flush per `poll()` tick, a 16 KiB safety
+  threshold and an immediate first send — plus consuming buffered frames before
+  polling the socket raised it to ~9–15k invoke/s (the budgeted figure depends
+  on how many frames fit per slice) with ~9 ms of poll CPU, on par with ENet.
+  What remains is the per-frame `next_frame()` copy and the socket reads;
+  removing the copy would need a transport contract change for a few percent.
+- **TCP+TLS**: mbedtls adds little at small packet sizes (~9.2k budgeted and
+  ~20.5k off, within noise of plain TCP). Large payloads and the handshake are
+  the cases worth measuring separately.
+- **Godot native @rpc (control)**: since it has no `invoke()`, the benchmark sends
+  `bench_echo_int` and the server answers with `bench_result` carrying the token
+  — the same two-message round trip as `INVOKE`/`RESULT`. Across three runs it
+  reached 18.3–18.5k parallel invoke/s (median 18.5k) and 143 sequential, with
+  **max poll 3.4–5.1 ms** and no budget. Courier's ENet path without a budget
+  measured 20.3–20.8k (median 20.5k), about 11% faster, with ~9 ms of poll CPU
+  versus ~10.5 ms for native. The GDScript/C++ split is not what dominates:
+  both spend most of the time in ENet and Variant serialization, and native
+  puts a node path, a method name and RPC config on every packet while Courier
+  sends two 32-bit hashes. Native RPC is a general scene-replication system;
+  Courier is a minimal protocol. That difference is visible on a no-op echo;
+  with real handlers and payloads, measure again.
+- **Shutdown**: WebSocket and TCP/TLS close are graceful. `close()` sends close
+  frames (WebSocket) or asks mbedtls to shut down, and `poll_once()` progresses
+  the shutdown; `closed` is emitted when done or after a 1 s fallback. The suite
+  awaits `stop()` while both peers keep polling and exits without mbedtls
+  shutdown errors.

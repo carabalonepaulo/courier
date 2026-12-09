@@ -11,6 +11,8 @@ extends SceneTree
 const Protocol = preload("res://addons/courier/core/protocol.gd")
 const Registry = preload("res://addons/courier/core/registry.gd")
 const TaskPool = preload("res://addons/courier/core/task_pool.gd")
+const TcpFraming = preload("res://addons/courier/transport/tcp_framing.gd")
+const NativeRpc = preload("res://bench/native_rpc.gd")
 
 const LEGACY_PATH := "res://bench/legacy_rpc_tmp.gd"
 const SEQUENTIAL_INVOKES := 100
@@ -113,6 +115,7 @@ func _run() -> void:
 	_bench_async_call()
 	_bench_expiry()
 	_bench_serialization()
+	_bench_tcp_framing()
 
 	tlog("")
 	await _bench_new(
@@ -133,6 +136,35 @@ func _run() -> void:
 		Courier.WebSocketTransportClient.new(),
 		POLL_BUDGET_MS
 	)
+	await _bench_new(
+		"TCP",
+		Courier.TcpTransportServer.new(),
+		Courier.TcpTransportClient.new(),
+		POLL_BUDGET_MS
+	)
+	await _bench_new(
+		"TCP",
+		Courier.TcpTransportServer.new(),
+		Courier.TcpTransportClient.new(),
+		0.0
+	)
+
+	var crypto := Crypto.new()
+	var key := crypto.generate_rsa(2048)
+	var certificate := crypto.generate_self_signed_certificate(key, "CN=localhost")
+	await _bench_new(
+		"TCP+TLS",
+		Courier.TcpTransportServer.new(true, certificate, key),
+		Courier.TcpTransportClient.new(true, TLSOptions.client_unsafe()),
+		POLL_BUDGET_MS
+	)
+	await _bench_new(
+		"TCP+TLS",
+		Courier.TcpTransportServer.new(true, certificate, key),
+		Courier.TcpTransportClient.new(true, TLSOptions.client_unsafe()),
+		0.0
+	)
+	await _bench_native_rpc()
 	await _bench_enet_legacy()
 
 	tlog("")
@@ -227,6 +259,16 @@ func timed_budget_poll(peer, work: Array, budget_ms: float) -> void:
 			break
 		if limit_us > 0 and Time.get_ticks_usec() - started >= limit_us:
 			break
+	var elapsed := Time.get_ticks_usec() - started
+	_poll_max_us = maxi(_poll_max_us, elapsed)
+	_poll_total_us += elapsed
+	_poll_count += 1
+
+
+## Native multiplayer has no budget, so each poll is timed as-is.
+func timed_native_poll(api) -> void:
+	var started := Time.get_ticks_usec()
+	api.poll()
 	var elapsed := Time.get_ticks_usec() - started
 	_poll_max_us = maxi(_poll_max_us, elapsed)
 	_poll_total_us += elapsed
@@ -890,6 +932,58 @@ func mb_serialize_new(n: int) -> int:
 	return acc
 
 
+func mb_tcp_encode_small(n: int) -> int:
+	var packet := PackedByteArray()
+	packet.resize(64)
+	var acc := 0
+	for i in n:
+		acc += TcpFraming.encode(packet).size()
+	return acc
+
+
+func mb_tcp_parse_small(n: int) -> int:
+	var packet := PackedByteArray()
+	packet.resize(64)
+	var framed := TcpFraming.encode(packet)
+	var framing := TcpFraming.new()
+	var acc := 0
+	for i in n:
+		framing.clear()
+		framing.feed(framed)
+		acc += framing.next_frame().size()
+	return acc
+
+
+func mb_tcp_encode_large(n: int) -> int:
+	var packet := PackedByteArray()
+	packet.resize(60000)
+	var acc := 0
+	for i in n:
+		acc += TcpFraming.encode(packet).size()
+	return acc
+
+
+func mb_tcp_parse_large(n: int) -> int:
+	var packet := PackedByteArray()
+	packet.resize(60000)
+	var framed := TcpFraming.encode(packet)
+	var framing := TcpFraming.new()
+	var acc := 0
+	for i in n:
+		framing.clear()
+		framing.feed(framed)
+		acc += framing.next_frame().size()
+	return acc
+
+
+func _bench_tcp_framing() -> void:
+	tlog("-- TCP framing (encode + reassemble)")
+	measure("tcp: encode 64 B", 500000, mb_tcp_encode_small)
+	measure("tcp: parse 64 B", 500000, mb_tcp_parse_small)
+	measure("tcp: encode 60 KB", 20000, mb_tcp_encode_large)
+	measure("tcp: parse 60 KB", 20000, mb_tcp_parse_large)
+
+
 func _bench_serialization() -> void:
 	var ids := Protocol.split_path(&"bench.bench_echo_int")
 	var old_packet := [0, (&"bench.bench_echo_int").hash(), [1, "x", 2.5]]
@@ -1013,6 +1107,137 @@ func _parallel_new(client, index: int, remaining: Array, bad: Array) -> void:
 	if result != index:
 		bad[0] += 1
 	remaining[0] -= 1
+
+
+## Control scenario: Godot's native @rpc. It has no invoke(), so each call is a
+## request RPC plus a callback RPC carrying the token and the result.
+func _bench_native_rpc() -> void:
+	tlog("-- ENet loopback, Godot native @rpc (no budget)")
+
+	var server_world := Node.new()
+	server_world.name = "NativeServerWorld"
+	root.add_child(server_world)
+	var client_world := Node.new()
+	client_world.name = "NativeClientWorld"
+	root.add_child(client_world)
+
+	set_multiplayer_poll_enabled(false)
+
+	var server_mp := SceneMultiplayer.new()
+	server_mp.root_path = NodePath("/root/NativeServerWorld")
+	set_multiplayer(server_mp, NodePath("/root/NativeServerWorld"))
+	var client_mp := SceneMultiplayer.new()
+	client_mp.root_path = NodePath("/root/NativeClientWorld")
+	set_multiplayer(client_mp, NodePath("/root/NativeClientWorld"))
+
+	var server_node: Node = NativeRpc.new()
+	server_node.name = "Bench"
+	server_world.add_child(server_node)
+	var client_node: Node = NativeRpc.new()
+	client_node.name = "Bench"
+	client_world.add_child(client_node)
+
+	var port := next_port()
+	var server_peer := ENetMultiplayerPeer.new()
+	if server_peer.create_server(port, 2) != OK:
+		fail("native rpc server failed to start")
+		await _native_cleanup(server_mp, client_mp, server_peer, null, server_world, client_world)
+		return
+	server_mp.multiplayer_peer = server_peer
+
+	var client_peer := ENetMultiplayerPeer.new()
+	if client_peer.create_client("127.0.0.1", port) != OK:
+		fail("native rpc client failed to start")
+		await _native_cleanup(server_mp, client_mp, server_peer, client_peer, server_world, client_world)
+		return
+	client_mp.multiplayer_peer = client_peer
+
+	pump(timed_native_poll.bind(server_mp))
+	pump(timed_native_poll.bind(client_mp))
+
+	var connected := await wait_until(
+		func(): return client_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED,
+		5000
+	)
+	if not connected:
+		fail("native rpc client did not connect")
+		await _native_cleanup(server_mp, client_mp, server_peer, client_peer, server_world, client_world)
+		return
+
+	reset_poll_stats()
+	var started := Time.get_ticks_usec()
+	var bad := 0
+	for i in SEQUENTIAL_INVOKES:
+		var result = await client_node.invoke(i)
+		if result != i:
+			bad += 1
+	var elapsed := Time.get_ticks_usec() - started
+	log_poll_stats("native sequential", 0.0)
+	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
+		SEQUENTIAL_INVOKES,
+		float(elapsed) / 1000.0,
+		float(elapsed) / SEQUENTIAL_INVOKES,
+		float(SEQUENTIAL_INVOKES) * 1000000.0 / float(elapsed),
+		bad,
+	])
+	if bad != 0:
+		fail("native sequential benchmark had %d bad results" % bad)
+
+	var remaining := [PARALLEL_INVOKES]
+	var bad_parallel := [0]
+	reset_poll_stats()
+	started = Time.get_ticks_usec()
+	for i in PARALLEL_INVOKES:
+		_native_parallel(client_node, i, remaining, bad_parallel)
+	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
+	elapsed = Time.get_ticks_usec() - started
+	log_poll_stats("native parallel", 0.0)
+	if all_done:
+		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
+			PARALLEL_INVOKES,
+			float(elapsed) / 1000.0,
+			float(PARALLEL_INVOKES) * 1000000.0 / float(elapsed),
+			bad_parallel[0],
+		])
+	else:
+		fail("native parallel benchmark timed out (%d/%d)" % [
+			remaining[0],
+			PARALLEL_INVOKES,
+		])
+	if bad_parallel[0] != 0:
+		fail("native parallel benchmark had %d bad results" % bad_parallel[0])
+
+	await _native_cleanup(server_mp, client_mp, server_peer, client_peer, server_world, client_world)
+
+
+func _native_parallel(client, index: int, remaining: Array, bad: Array) -> void:
+	var result = await client.invoke(index)
+	if result != index:
+		bad[0] += 1
+	remaining[0] -= 1
+
+
+func _native_cleanup(
+	server_mp,
+	client_mp,
+	server_peer,
+	client_peer,
+	server_world: Node,
+	client_world: Node
+) -> void:
+	if client_peer != null:
+		client_peer.close()
+	if server_peer != null:
+		server_peer.close()
+	if client_mp != null:
+		client_mp.multiplayer_peer = null
+	if server_mp != null:
+		server_mp.multiplayer_peer = null
+	pumps.clear()
+	server_world.queue_free()
+	client_world.queue_free()
+	set_multiplayer_poll_enabled(true)
+	await wait_frames(2)
 
 
 func _bench_enet_legacy() -> void:
