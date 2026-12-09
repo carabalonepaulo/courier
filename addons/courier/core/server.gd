@@ -95,12 +95,16 @@ func clients() -> Array[int]:
 ## One-way call. [param target] is an id, an Array of ids, or a Callable filter
 ## that receives an id and returns a bool.
 func exec(target: Variant, fn_path: StringName, args: Array = []) -> void:
-	var ids := _path_ids(fn_path)
-	if ids.is_empty():
-		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
-		return
+	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
+	if pair == INVALID_PATH_PAIR:
+		var ids := Protocol.split_path(fn_path)
+		if ids.is_empty():
+			_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
+			return
+		pair = Vector2i(ids[0], ids[1])
+		_path_cache[fn_path] = pair
 
-	var buf := var_to_bytes([Protocol.EXEC, ids[0], ids[1], args])
+	var buf := var_to_bytes([Protocol.EXEC, pair.x, pair.y, args])
 	if buf.is_empty():
 		_report(Protocol.ErrorCode.INTERNAL, "failed to serialize packet")
 		return
@@ -116,10 +120,14 @@ func invoke(target: int, fn_path: StringName, args: Array = [], timeout_ms := 0)
 		_report(Protocol.ErrorCode.DISCONNECTED, "client %d is not connected" % target)
 		return null
 
-	var ids := _path_ids(fn_path)
-	if ids.is_empty():
-		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
-		return null
+	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
+	if pair == INVALID_PATH_PAIR:
+		var ids := Protocol.split_path(fn_path)
+		if ids.is_empty():
+			_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
+			return null
+		pair = Vector2i(ids[0], ids[1])
+		_path_cache[fn_path] = pair
 
 	var deadline := 0
 	if timeout_ms > 0:
@@ -136,7 +144,7 @@ func invoke(target: int, fn_path: StringName, args: Array = [], timeout_ms := 0)
 		)
 		return null
 
-	var buf := var_to_bytes([Protocol.INVOKE, ids[0], ids[1], args, task.id])
+	var buf := var_to_bytes([Protocol.INVOKE, pair.x, pair.y, args, task.id])
 	if buf.is_empty():
 		state.pool.release(task)
 		_report(Protocol.ErrorCode.INTERNAL, "failed to serialize packet")

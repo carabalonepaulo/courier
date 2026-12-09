@@ -41,6 +41,13 @@ var _flat_static_lookup := FlatStaticLookup.new()
 var _send_server
 var _send_packet
 var _shape_packet
+var _path := &"bench.bench_echo_int"
+var _path_ids := []
+var _path_array_cache: Dictionary[StringName, Array] = {}
+var _path_vector_cache: Dictionary[StringName, Vector2i] = {}
+var _path_packed_cache: Dictionary[StringName, int] = {}
+var _path_hash_cache: Dictionary[int, Array] = {}
+var _path_untyped_cache := {}
 
 
 class TwoLookup:
@@ -187,7 +194,14 @@ func bench_simple(a: int, b: String, c: int) -> String:
 
 func _setup_micro() -> void:
 	_bench_server = Courier.Server.new(Courier.EnetTransportServer.new())
-	_bench_server._path_ids(&"bench.bench_echo_int")
+	_bench_server._path_pair(_path)
+
+	_path_ids = Protocol.split_path(_path)
+	_path_array_cache[_path] = _path_ids
+	_path_vector_cache[_path] = Vector2i(_path_ids[0], _path_ids[1])
+	_path_packed_cache[_path] = (_path_ids[0] << 32) | (_path_ids[1] & 0xFFFFFFFF)
+	_path_hash_cache[_path.hash()] = _path_ids
+	_path_untyped_cache[_path] = _path_ids
 
 	# 1000 functions over 10 namespaces, to make dictionary lookups realistic.
 	for i in 1000:
@@ -251,7 +265,69 @@ func mb_path_cached(n: int) -> int:
 	var path := &"bench.bench_echo_int"
 	var acc := 0
 	for i in n:
-		var ids = _bench_server._path_ids(path)
+		var pair = _bench_server._path_pair(path)
+		acc ^= pair.x ^ pair.y
+	return acc
+
+
+func mb_path_inline_array(n: int) -> int:
+	var cache := _path_array_cache
+	var acc := 0
+	for i in n:
+		var ids = cache.get(_path)
+		if ids == null:
+			ids = Protocol.split_path(_path)
+			cache[_path] = ids
+		acc ^= ids[0] ^ ids[1]
+	return acc
+
+
+func mb_path_inline_vector(n: int) -> int:
+	var cache := _path_vector_cache
+	var acc := 0
+	for i in n:
+		var pair: Vector2i = cache.get(_path)
+		acc ^= pair.x ^ pair.y
+	return acc
+
+
+func mb_path_inline_vector_sentinel(n: int) -> int:
+	var cache := _path_vector_cache
+	var invalid := Vector2i(-1, -1)
+	var acc := 0
+	for i in n:
+		var pair: Vector2i = cache.get(_path, invalid)
+		if pair == invalid:
+			var ids := Protocol.split_path(_path)
+			pair = Vector2i(ids[0], ids[1])
+			cache[_path] = pair
+		acc ^= pair.x ^ pair.y
+	return acc
+
+
+func mb_path_inline_packed(n: int) -> int:
+	var cache := _path_packed_cache
+	var acc := 0
+	for i in n:
+		var packed: int = cache.get(_path)
+		acc ^= (packed >> 32) ^ (packed & 0xFFFFFFFF)
+	return acc
+
+
+func mb_path_hash_array(n: int) -> int:
+	var cache := _path_hash_cache
+	var acc := 0
+	for i in n:
+		var ids = cache.get(_path.hash())
+		acc ^= ids[0] ^ ids[1]
+	return acc
+
+
+func mb_path_untyped_array(n: int) -> int:
+	var cache := _path_untyped_cache
+	var acc := 0
+	for i in n:
+		var ids = cache.get(_path)
 		acc ^= ids[0] ^ ids[1]
 	return acc
 
@@ -260,7 +336,13 @@ func _bench_path() -> void:
 	tlog("-- path -> ids (per outgoing call)")
 	measure("legacy: one String.hash()", 500000, mb_path_old)
 	measure("v1 before cache: split + 2 hash", 500000, mb_path_split)
-	measure("v1 cached: dict lookup", 500000, mb_path_cached)
+	measure("v1 cached: method + Vector2i", 500000, mb_path_cached)
+	measure("inline: typed Array", 500000, mb_path_inline_array)
+	measure("inline: Vector2i", 500000, mb_path_inline_vector)
+	measure("inline: Vector2i + sentinel", 500000, mb_path_inline_vector_sentinel)
+	measure("inline: packed int", 500000, mb_path_inline_packed)
+	measure("inline: int hash key + Array", 500000, mb_path_hash_array)
+	measure("inline: untyped dict + Array", 500000, mb_path_untyped_array)
 
 
 func mb_lookup_flat(n: int) -> int:

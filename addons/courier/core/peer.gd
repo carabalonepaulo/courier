@@ -9,10 +9,12 @@ const Registry = preload("res://addons/courier/core/registry.gd")
 ## Emitted for every local/protocol/remote error.
 signal error(code: int, message: String)
 
+const INVALID_PATH_PAIR := Vector2i(-1, -1)
+
 var _registry := Registry.new()
 var _sender_id := -1
 var _max_packet_size := Protocol.MAX_PACKET_SIZE
-var _path_cache: Dictionary[StringName, Array] = {}
+var _path_cache: Dictionary[StringName, Vector2i] = {}
 
 
 ## Registers every callable in [param remote_funcs] under [param ns_name].
@@ -48,15 +50,20 @@ func sender_id() -> int:
 
 
 ## Splits a path once per distinct StringName and caches the result. RPC calls
-## usually hit the same small set of paths every frame.
-func _path_ids(fn_path: StringName) -> Array:
-	var cached = _path_cache.get(fn_path)
-	if cached != null:
-		return cached
+## usually hit the same small set of paths every frame. Hot call sites inline
+## this lookup; this method remains for cold paths and benchmarks.
+func _path_pair(fn_path: StringName) -> Vector2i:
+	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
+	if pair != INVALID_PATH_PAIR:
+		return pair
 
 	var ids := Protocol.split_path(fn_path)
-	_path_cache[fn_path] = ids
-	return ids
+	if ids.is_empty():
+		return INVALID_PATH_PAIR
+
+	pair = Vector2i(ids[0], ids[1])
+	_path_cache[fn_path] = pair
+	return pair
 
 
 ## [param request_owner] is optional. When set, it must expose

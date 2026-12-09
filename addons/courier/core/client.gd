@@ -79,12 +79,16 @@ func exec(fn_path: StringName, args: Array = []) -> void:
 		_report(Protocol.ErrorCode.DISCONNECTED, "client is not started")
 		return
 
-	var ids := _path_ids(fn_path)
-	if ids.is_empty():
-		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
-		return
+	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
+	if pair == INVALID_PATH_PAIR:
+		var ids := Protocol.split_path(fn_path)
+		if ids.is_empty():
+			_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
+			return
+		pair = Vector2i(ids[0], ids[1])
+		_path_cache[fn_path] = pair
 
-	_send_or_queue([Protocol.EXEC, ids[0], ids[1], args])
+	_send_or_queue([Protocol.EXEC, pair.x, pair.y, args])
 
 
 ## Calls a remote function and awaits its result.
@@ -97,10 +101,14 @@ func invoke(fn_path: StringName, args: Array = [], timeout_ms := 0) -> Variant:
 		_report(Protocol.ErrorCode.DISCONNECTED, "client is not started")
 		return null
 
-	var ids := _path_ids(fn_path)
-	if ids.is_empty():
-		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
-		return null
+	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
+	if pair == INVALID_PATH_PAIR:
+		var ids := Protocol.split_path(fn_path)
+		if ids.is_empty():
+			_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
+			return null
+		pair = Vector2i(ids[0], ids[1])
+		_path_cache[fn_path] = pair
 
 	var deadline := 0
 	if timeout_ms > 0:
@@ -114,7 +122,7 @@ func invoke(fn_path: StringName, args: Array = [], timeout_ms := 0) -> Variant:
 		)
 		return null
 
-	if not _send_or_queue([Protocol.INVOKE, ids[0], ids[1], args, task.id]):
+	if not _send_or_queue([Protocol.INVOKE, pair.x, pair.y, args, task.id]):
 		_pool.release(task)
 		return null
 
