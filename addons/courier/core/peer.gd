@@ -1,0 +1,132 @@
+extends RefCounted
+
+## Shared base for Client and Server: registration, packet decoding and request
+## dispatch. It never touches the scene tree and never polls a transport.
+
+const Protocol = preload("res://addons/courier/core/protocol.gd")
+const Registry = preload("res://addons/courier/core/registry.gd")
+
+## Emitted for every local/protocol/remote error.
+signal error(code: int, message: String)
+
+var _registry := Registry.new()
+var _sender_id := -1
+var _max_packet_size := Protocol.MAX_PACKET_SIZE
+
+
+## Registers every callable in [param remote_funcs] under [param ns_name].
+## A plain array literal is accepted: [code]register(&"player", [player.jump])[/code].
+func register(ns_name: StringName, remote_funcs: Array) -> void:
+	for message in _registry.register(ns_name, remote_funcs):
+		_report(Protocol.ErrorCode.PROTOCOL, message)
+
+
+## Registers a single callable under the exact path "ns_name.method". Use this
+## for anonymous lambdas: [code]register_path(&"math.add", func(a, b): return a + b)[/code].
+func register_path(fn_path: StringName, fn: Callable) -> void:
+	var message := _registry.register_path(fn_path, fn)
+	if message != "":
+		_report(Protocol.ErrorCode.PROTOCOL, message)
+
+
+func unregister(ns_name: StringName, remote_funcs: Array) -> void:
+	_registry.unregister(ns_name, remote_funcs)
+
+
+func unregister_path(fn_path: StringName) -> void:
+	_registry.unregister_path(fn_path)
+
+
+## Id of the client whose packet is currently being handled on a server.
+##
+## Valid only during the synchronous part of a handler. If the handler awaits,
+## another packet may overwrite this value; capture it in a local variable on the
+## first line of the handler.
+func sender_id() -> int:
+	return _sender_id
+
+
+func _dispatch_request(
+	action: int,
+	packet: Array,
+	peer_id: int,
+	on_finished: Callable = Callable()
+) -> void:
+	var ns_id: int = packet[1]
+	var fn_id: int = packet[2]
+	var args: Array = packet[3]
+	var task_id: int = packet[4] if action == Protocol.INVOKE else -1
+	var info := _registry.lookup(ns_id, fn_id)
+
+	if info == null:
+		var message := "unknown function (ns=%d fn=%d)" % [ns_id, fn_id]
+		if action == Protocol.INVOKE:
+			_send_error(peer_id, task_id, Protocol.ErrorCode.UNKNOWN_FUNCTION, message)
+			_finish(on_finished)
+		else:
+			_report(Protocol.ErrorCode.UNKNOWN_FUNCTION, message)
+		return
+
+	if not _registry.validate(info, args):
+		var message := "invalid arguments for %s (got %d)" % [info.path, args.size()]
+		if action == Protocol.INVOKE:
+			_send_error(peer_id, task_id, Protocol.ErrorCode.INVALID_ARGUMENTS, message)
+			_finish(on_finished)
+		else:
+			_report(Protocol.ErrorCode.INVALID_ARGUMENTS, message)
+		return
+
+	var previous_sender := _sender_id
+	_sender_id = peer_id
+
+	if action == Protocol.EXEC:
+		info.callable.callv(args)
+		_sender_id = previous_sender
+		return
+
+	var value: Variant = await info.callable.callv(args)
+	_sender_id = previous_sender
+	if not _send_to_peer(peer_id, [Protocol.RESULT, task_id, value]):
+		_send_error(
+			peer_id,
+			task_id,
+			Protocol.ErrorCode.INTERNAL,
+			"failed to serialize result for %s" % info.path
+		)
+	_finish(on_finished)
+
+
+func _finish(on_finished: Callable) -> void:
+	if on_finished.is_valid():
+		on_finished.call()
+
+
+func _send_error(peer_id: int, task_id: int, code: int, message: String) -> void:
+	_send_to_peer(peer_id, [Protocol.ERROR, task_id, code, message])
+
+
+func _decode_packet(packet_buf: PackedByteArray) -> Array:
+	if packet_buf.size() > _max_packet_size:
+		return []
+
+	# Cheap header check before calling bytes_to_var(): Godot logs an engine
+	# error for arbitrary garbage, and clients may send anything.
+	# A Variant Array starts with 28,0,0,0 followed by its element count.
+	if packet_buf.size() < 8:
+		return []
+	if packet_buf[0] != TYPE_ARRAY or packet_buf[1] != 0 or packet_buf[2] != 0 or packet_buf[3] != 0:
+		return []
+
+	var decoded: Variant = bytes_to_var(packet_buf)
+	if not Protocol.is_array(decoded):
+		return []
+	return decoded as Array
+
+
+func _report(code: int, message: String) -> void:
+	error.emit(code, message)
+
+
+## Returns false when the packet could not be serialized or the peer is gone.
+func _send_to_peer(_peer_id: int, _packet: Array) -> bool:
+	return false

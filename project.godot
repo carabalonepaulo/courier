@@ -1,0 +1,16 @@
+; Engine configuration file.
+; Courier development project. The addon itself lives in addons/courier.
+
+config_version=5
+
+[application]
+
+config/name="Courier"
+config/version="1.0.0"
+config/description="Scene-tree-free, transport-agnostic RPC for Godot 4."
+config/features=PackedStringArray("4.7")
+
+[debug]
+
+file_logging/enable_file_logging=true
+file_logging/enable_file_logging.pc=true

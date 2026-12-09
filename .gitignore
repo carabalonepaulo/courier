@@ -1,0 +1,5 @@
+.godot/
+dist/
+tests/last_run.log
+*.tmp
+*.uid
