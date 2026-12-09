@@ -226,13 +226,22 @@ UDP with ENet's reliable ordered channels. Good default for games.
 ### WebSocket
 
 ```gdscript
-Courier.WebSocketTransportClient.new()               # ws://
-Courier.WebSocketTransportClient.new(true)           # wss://
-Courier.WebSocketTransportServer.new()               # ws://
-Courier.WebSocketTransportServer.new(true, cert, key) # wss://
+Courier.WebSocketTransportClient.new()                  # ws://
+Courier.WebSocketTransportClient.new(true)              # wss:// (default verification)
+Courier.WebSocketTransportClient.new(true, 8, TLSOptions.client_unsafe())
+Courier.WebSocketTransportServer.new()                  # ws://
+Courier.WebSocketTransportServer.new(true, cert, key)   # wss://
 ```
 
 TCP-based; useful for browsers, tools, and networks where UDP is blocked.
+
+The third client argument is an optional `TLSOptions` (for custom CAs or
+`client_unsafe()` in tests). WebSocket transports use 8 MiB buffers, queue
+outbound frames when the peer buffer is full (up to 2× `max_packet_size` per
+peer), and the server reads at most one packet per `poll_once()` using a ready
+queue. A large burst can still make one `WebSocketPeer.poll()` exceed
+`poll_budget_ms`; the budget is checked between `poll_once()` calls, not inside
+Godot's peer poll.
 
 ### Custom transports
 

@@ -4,21 +4,32 @@ extends "res://addons/courier/transport/transport_client.gd"
 
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE
+const MAX_PENDING_BYTES := Protocol.MAX_PACKET_SIZE * 2
 
 var _secure := false
 var _max_packets_per_tick := MAX_PACKETS_PER_TICK
+var _tls_client_options: TLSOptions
 var _client: WebSocketPeer
 var _connected := false
+var _pending: Array[PackedByteArray] = []
+var _pending_bytes := 0
 
 
-func _init(secure := false, max_packets_per_tick := MAX_PACKETS_PER_TICK):
+func _init(
+	secure := false,
+	max_packets_per_tick := MAX_PACKETS_PER_TICK,
+	tls_client_options: TLSOptions = null
+):
 	_secure = secure
 	_max_packets_per_tick = max_packets_per_tick
+	_tls_client_options = tls_client_options
 
 
 func connect_to_server(host: String, port: int) -> void:
 	_closed = false
 	_connected = false
+	_pending.clear()
+	_pending_bytes = 0
 	if _client != null:
 		_client.close()
 		_client = null
@@ -26,7 +37,10 @@ func connect_to_server(host: String, port: int) -> void:
 	var peer := WebSocketPeer.new()
 	peer.inbound_buffer_size = BUFFER_SIZE
 	peer.outbound_buffer_size = BUFFER_SIZE
-	var err := peer.connect_to_url("%s://%s:%d" % ["wss" if _secure else "ws", host, port])
+	var err := peer.connect_to_url(
+		"%s://%s:%d" % ["wss" if _secure else "ws", host, port],
+		_tls_client_options
+	)
 	if err != OK:
 		error.emit()
 		_notify_closed()
@@ -49,6 +63,10 @@ func poll_once(_dt: float) -> bool:
 	var state := _client.get_ready_state()
 
 	if state == WebSocketPeer.STATE_OPEN:
+		if not _pending.is_empty():
+			_flush_pending()
+			return true
+
 		if not _connected:
 			_connected = true
 			connected.emit()
@@ -59,10 +77,15 @@ func poll_once(_dt: float) -> bool:
 			return true
 		return false
 
+	if state == WebSocketPeer.STATE_CLOSING:
+		return true
+
 	if state == WebSocketPeer.STATE_CLOSED:
 		var was_connected := _connected
 		_connected = false
 		_client = null
+		_pending.clear()
+		_pending_bytes = 0
 		if was_connected:
 			disconnected.emit()
 		else:
@@ -70,7 +93,7 @@ func poll_once(_dt: float) -> bool:
 		_notify_closed()
 		return false
 
-	return false
+	return true
 
 
 func send(buf: PackedByteArray) -> void:
@@ -78,7 +101,32 @@ func send(buf: PackedByteArray) -> void:
 		return
 	if _client.get_ready_state() != WebSocketPeer.STATE_OPEN:
 		return
-	_client.send(buf)
+
+	# Preserve order once a send has been queued.
+	if not _pending.is_empty():
+		_queue_send(buf)
+		return
+
+	if _client.send(buf) != OK:
+		_queue_send(buf)
+
+
+func _queue_send(buf: PackedByteArray) -> void:
+	if _pending_bytes + buf.size() > MAX_PENDING_BYTES:
+		error.emit()
+		return
+	_pending.push_back(buf)
+	_pending_bytes += buf.size()
+
+
+func _flush_pending() -> void:
+	if _pending.is_empty():
+		return
+	var err := _client.send(_pending[0])
+	if err != OK:
+		return
+	_pending_bytes -= _pending[0].size()
+	_pending.pop_front()
 
 
 func close() -> void:
@@ -86,6 +134,8 @@ func close() -> void:
 		_client.close()
 		_client = null
 
+	_pending.clear()
+	_pending_bytes = 0
 	if _connected:
 		_connected = false
 		disconnected.emit()

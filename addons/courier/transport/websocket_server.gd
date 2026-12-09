@@ -6,6 +6,7 @@ extends "res://addons/courier/transport/transport_server.gd"
 
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE
+const MAX_PENDING_BYTES := Protocol.MAX_PACKET_SIZE * 2
 
 var _secure := false
 var _tls_options: TLSOptions
@@ -16,6 +17,14 @@ var _connected: Dictionary[int, bool] = {}
 var _max_clients := 0
 var _next_id := 0
 var _max_packets_per_tick := MAX_PACKETS_PER_TICK
+
+## Peers that reported at least one queued packet, so they can be served
+## without polling every connection per packet.
+var _ready_peers: Array[int] = []
+var _queued: Dictionary[int, bool] = {}
+## Per-peer outbound queue used when WebSocketPeer.send() cannot accept a frame.
+var _pending: Dictionary[int, Array] = {}
+var _pending_bytes: Dictionary[int, int] = {}
 
 
 func _init(
@@ -46,6 +55,10 @@ func open(host: String, port: int, max_clients: int) -> Error:
 	_peers.clear()
 	_tls.clear()
 	_connected.clear()
+	_ready_peers.clear()
+	_queued.clear()
+	_pending.clear()
+	_pending_bytes.clear()
 	_max_clients = max_clients
 	_next_id = 0
 
@@ -110,7 +123,36 @@ func poll_once(_dt: float) -> bool:
 				_close_peer(peer_id)
 				did_work = true
 
-	var packet_read := false
+	if not _tls.is_empty():
+		# Keep the TLS handshake moving while the RPC budget allows it.
+		did_work = true
+
+	if not _ready_peers.is_empty():
+		var peer_id: int = _ready_peers.pop_front()
+		_queued.erase(peer_id)
+		var peer := _peers.get(peer_id) as WebSocketPeer
+		if peer == null:
+			_disconnect_peer(peer_id)
+			return true
+
+		peer.poll()
+		_flush_pending(peer_id, peer)
+		match peer.get_ready_state():
+			WebSocketPeer.STATE_OPEN:
+				if peer.get_available_packet_count() > 0:
+					packet_received.emit(peer_id, peer.get_packet())
+					if (
+						peer.get_ready_state() == WebSocketPeer.STATE_OPEN
+						and peer.get_available_packet_count() > 0
+					):
+						_enqueue_peer(peer_id)
+				return true
+
+			WebSocketPeer.STATE_CLOSED:
+				_disconnect_peer(peer_id)
+
+		return true
+
 	for peer_id in _peers.keys():
 		var peer := _peers[peer_id] as WebSocketPeer
 		if peer == null:
@@ -119,16 +161,22 @@ func poll_once(_dt: float) -> bool:
 			continue
 
 		peer.poll()
+		if _flush_pending(peer_id, peer):
+			did_work = true
+
 		match peer.get_ready_state():
 			WebSocketPeer.STATE_OPEN:
 				if not _connected.has(peer_id):
 					_connected[peer_id] = true
 					client_connected.emit(peer_id)
 					did_work = true
-				elif not packet_read and peer.get_available_packet_count() > 0:
-					packet_received.emit(peer_id, peer.get_packet())
-					packet_read = true
+
+				if peer.get_available_packet_count() > 0:
+					_enqueue_peer(peer_id)
 					did_work = true
+
+			WebSocketPeer.STATE_CONNECTING:
+				did_work = true
 
 			WebSocketPeer.STATE_CLOSED:
 				_disconnect_peer(peer_id)
@@ -140,24 +188,70 @@ func poll_once(_dt: float) -> bool:
 func send_to(target: Variant, buf: PackedByteArray) -> void:
 	match typeof(target):
 		TYPE_INT:
-			var peer := _peers.get(target) as WebSocketPeer
-			if peer != null and peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
-				peer.send(buf)
+			_send_to_id(target, buf)
 
 		TYPE_ARRAY:
 			for id in target:
-				var peer := _peers.get(id) as WebSocketPeer
-				if peer != null and peer.get_ready_state() == WebSocketPeer.STATE_OPEN:
-					peer.send(buf)
+				_send_to_id(id, buf)
 
 		TYPE_CALLABLE:
 			for id in _peers:
-				var peer := _peers[id] as WebSocketPeer
-				if peer.get_ready_state() == WebSocketPeer.STATE_OPEN and target.call(id):
-					peer.send(buf)
+				if target.call(id):
+					_send_to_id(id, buf)
+
+
+func _send_to_id(id: int, buf: PackedByteArray) -> void:
+	var peer := _peers.get(id) as WebSocketPeer
+	if peer == null or peer.get_ready_state() != WebSocketPeer.STATE_OPEN:
+		return
+
+	if _pending.has(id):
+		_queue_send(id, buf)
+		return
+
+	if peer.send(buf) != OK:
+		_queue_send(id, buf)
+
+
+func _queue_send(id: int, buf: PackedByteArray) -> void:
+	var used: int = _pending_bytes.get(id, 0)
+	if used + buf.size() > MAX_PENDING_BYTES:
+		error.emit()
+		return
+
+	var queue: Array = _pending.get(id, [])
+	queue.push_back(buf)
+	_pending[id] = queue
+	_pending_bytes[id] = used + buf.size()
+
+
+func _flush_pending(id: int, peer: WebSocketPeer) -> bool:
+	var queue: Array = _pending.get(id, [])
+	if queue.is_empty():
+		return false
+
+	if peer.send(queue[0]) != OK:
+		return false
+
+	var size: int = (queue[0] as PackedByteArray).size()
+	queue.pop_front()
+	if queue.is_empty():
+		_pending.erase(id)
+		_pending_bytes.erase(id)
+	else:
+		_pending_bytes[id] = maxi(0, int(_pending_bytes.get(id, 0)) - size)
+	return true
+
+
+func _enqueue_peer(id: int) -> void:
+	if _queued.has(id):
+		return
+	_queued[id] = true
+	_ready_peers.push_back(id)
 
 
 func kick(id: int) -> void:
+	_drop_peer_buffers(id)
 	var peer := _peers.get(id) as WebSocketPeer
 	if peer != null:
 		peer.close()
@@ -179,6 +273,10 @@ func close() -> void:
 	_peers.clear()
 	_tls.clear()
 	_connected.clear()
+	_ready_peers.clear()
+	_queued.clear()
+	_pending.clear()
+	_pending_bytes.clear()
 	_notify_closed()
 
 
@@ -207,8 +305,16 @@ func _accept_one() -> void:
 	_peers[peer_id] = ws
 
 
+func _drop_peer_buffers(id: int) -> void:
+	_queued.erase(id)
+	_ready_peers.erase(id)
+	_pending.erase(id)
+	_pending_bytes.erase(id)
+
+
 func _disconnect_peer(id: int) -> void:
 	var was_connected := _connected.has(id)
+	_drop_peer_buffers(id)
 	_peers.erase(id)
 	_tls.erase(id)
 	_connected.erase(id)
@@ -222,6 +328,7 @@ func _close_peer(id: int) -> void:
 		tls.disconnect_from_stream()
 
 	var was_connected := _connected.has(id)
+	_drop_peer_buffers(id)
 	_tls.erase(id)
 	_peers.erase(id)
 	_connected.erase(id)

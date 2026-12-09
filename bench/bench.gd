@@ -115,8 +115,24 @@ func _run() -> void:
 	_bench_serialization()
 
 	tlog("")
-	await _bench_enet_new(POLL_BUDGET_MS)
-	await _bench_enet_new(0.0)
+	await _bench_new(
+		"ENet",
+		Courier.EnetTransportServer.new(),
+		Courier.EnetTransportClient.new(),
+		POLL_BUDGET_MS
+	)
+	await _bench_new(
+		"ENet",
+		Courier.EnetTransportServer.new(),
+		Courier.EnetTransportClient.new(),
+		0.0
+	)
+	await _bench_new(
+		"WebSocket",
+		Courier.WebSocketTransportServer.new(),
+		Courier.WebSocketTransportClient.new(),
+		POLL_BUDGET_MS
+	)
 	await _bench_enet_legacy()
 
 	tlog("")
@@ -876,9 +892,14 @@ func _bench_serialization() -> void:
 # ---------------------------------------------------------------------------
 
 
-func _bench_enet_new(budget_ms := POLL_BUDGET_MS) -> void:
+func _bench_new(
+	label: String,
+	server_transport,
+	client_transport,
+	budget_ms := POLL_BUDGET_MS
+) -> void:
 	var budget_label := "off" if budget_ms <= 0.0 else "%.1f ms" % budget_ms
-	tlog("-- ENet loopback, Courier v1 (budget %s)" % budget_label)
+	tlog("-- %s loopback, Courier v1 (budget %s)" % [label, budget_label])
 
 	var port := next_port()
 	var server_options := Courier.ServerOptions.new()
@@ -888,7 +909,7 @@ func _bench_enet_new(budget_ms := POLL_BUDGET_MS) -> void:
 	server_options.max_pending_incoming = 1024
 	server_options.poll_budget_ms = budget_ms
 
-	var server := Courier.Server.new(Courier.EnetTransportServer.new(), server_options)
+	var server := Courier.Server.new(server_transport, server_options)
 	server.register(&"bench", [Callable(self, "bench_echo_int")])
 	server.error.connect(func(code, message): fail("new server: %s %s" % [code, message]))
 	if server.start() != OK:
@@ -900,7 +921,7 @@ func _bench_enet_new(budget_ms := POLL_BUDGET_MS) -> void:
 	client_options.port = port
 	client_options.max_pending_invokes = 1024
 	client_options.poll_budget_ms = budget_ms
-	var client := Courier.Client.new(Courier.EnetTransportClient.new(), client_options)
+	var client := Courier.Client.new(client_transport, client_options)
 	client.error.connect(func(code, message): fail("new client: %s %s" % [code, message]))
 
 	pump(timed_poll.bind(server))

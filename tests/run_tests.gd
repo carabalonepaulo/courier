@@ -29,6 +29,7 @@ var server_ref: Courier.Server
 var s_exec_value = null
 var c_event_a = null
 var c_event_b = null
+var ws_events: Array = []
 
 
 func _initialize() -> void:
@@ -53,6 +54,9 @@ func _run() -> void:
 	await test_limits()
 	await test_security()
 	await test_websocket()
+	await test_websocket_clients()
+	await test_websocket_failure()
+	await test_websocket_tls()
 
 	if failures == 0:
 		tlog("RESULT: PASS (%d checks)" % checks)
@@ -255,6 +259,14 @@ func c_set_event_b(value) -> void:
 func c_slow():
 	await release_client
 	return "client-late"
+
+
+func c_ws_event(value) -> void:
+	ws_events.append(value)
+
+
+func s_echo_int(value: int) -> int:
+	return value
 
 
 # ---------------------------------------------------------------------------
@@ -874,6 +886,7 @@ func test_websocket() -> void:
 		Callable(self, "s_typed"),
 		Callable(self, "s_blob"),
 		Callable(self, "s_size"),
+		Callable(self, "s_echo_int"),
 	])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "websocket server starts")
@@ -906,5 +919,184 @@ func test_websocket() -> void:
 		payload.resize(100000)
 		var payload_size = await client.invoke(&"t.s_size", [payload], RPC_TIMEOUT)
 		check_eq(payload_size, 100000, "websocket large request")
+
+		var remaining := [64]
+		var bad := [0]
+		for i in 64:
+			_parallel_ws(client, i, remaining, bad)
+		var burst_done := await wait_until(func(): return remaining[0] == 0, 5000)
+		check(burst_done, "websocket parallel burst completes")
+		check_eq(bad[0], 0, "websocket parallel burst values")
+
+	await cleanup(server, client)
+
+
+func _parallel_ws(client, index: int, remaining: Array, bad: Array) -> void:
+	var result = await client.invoke(&"t.s_echo_int", [index], RPC_TIMEOUT)
+	if result != index:
+		bad[0] += 1
+	remaining[0] -= 1
+
+
+func test_websocket_clients() -> void:
+	test_start("websocket clients")
+	clear_errors()
+	ws_events.clear()
+
+	var port := 19251
+	var server_options := Courier.ServerOptions.new()
+	server_options.host = "127.0.0.1"
+	server_options.port = port
+	server_options.max_clients = 4
+
+	var server := Courier.Server.new(Courier.WebSocketTransportServer.new(), server_options)
+	server_ref = server
+	server.register(&"t", [
+		Callable(self, "s_echo_int"),
+		Callable(self, "s_untyped"),
+	])
+	server.error.connect(on_error)
+	check_eq(server.start(), OK, "multi-client websocket server starts")
+	pump(server.poll.bind(0.0))
+
+	var clients: Array = []
+	for i in 3:
+		var options := Courier.ClientOptions.new()
+		options.host = "127.0.0.1"
+		options.port = port
+		var client := Courier.Client.new(Courier.WebSocketTransportClient.new(), options)
+		client.register(&"t", [
+			Callable(self, "c_echo"),
+			Callable(self, "c_ws_event"),
+		])
+		client.error.connect(on_error)
+		clients.append(client)
+		pump(client.poll.bind(0.0))
+		client.start()
+
+	var all_ready := await wait_until(func(): return server.clients().size() == 3, 5000)
+	check(all_ready, "three websocket clients connect")
+	if not all_ready:
+		var ready_flags: Array = []
+		for client in clients:
+			ready_flags.append(client.is_ready())
+		var transport = server._transport
+		tlog("ws multi: server_clients=%d clients=%s errors=%s" % [
+			server.clients().size(),
+			ready_flags,
+			errors,
+		])
+		tlog("ws multi transport: peers=%d tls=%d max=%d listening=%s" % [
+			transport._peers.size(),
+			transport._tls.size(),
+			transport._max_clients,
+			transport._server != null,
+		])
+		for client in clients:
+			var peer = client._transport._client
+			tlog("ws multi client state: %s" % [
+				-1 if peer == null else peer.get_ready_state(),
+			])
+	if all_ready:
+		var ids := server.clients()
+		var result = await server.invoke(ids[0], &"t.c_echo", ["a"], RPC_TIMEOUT)
+		check_eq(result, ["client", "a"], "websocket server invoke round trip")
+
+		ws_events.clear()
+		server.exec(server.clients(), &"t.c_ws_event", ["broadcast"])
+		var broadcast := await wait_until(func(): return ws_events.size() == 3, 3000)
+		check(broadcast, "websocket broadcast reaches every client")
+
+		clients[0].stop()
+		var removed := await wait_until(func(): return server.clients().size() == 2, 3000)
+		check(removed, "websocket disconnect is observed")
+
+		var remaining := [32]
+		var bad := [0]
+		for i in 32:
+			_parallel_ws(clients[1], i, remaining, bad)
+		var burst := await wait_until(func(): return remaining[0] == 0, 5000)
+		check(burst, "websocket burst after disconnect")
+		check_eq(bad[0], 0, "websocket burst values after disconnect")
+
+	for client in clients:
+		client.stop()
+	server.stop()
+	pumps.clear()
+	clear_errors()
+	server_ref = null
+	await wait_frames(2)
+
+
+func test_websocket_failure() -> void:
+	test_start("websocket failure")
+	clear_errors()
+
+	var options := Courier.ClientOptions.new()
+	options.host = "127.0.0.1"
+	options.port = 19252
+	options.handshake_timeout_ms = 1000
+
+	var client := Courier.Client.new(Courier.WebSocketTransportClient.new(), options)
+	var failed := [false]
+	client.error.connect(func(_code, _message): failed[0] = true)
+	client.error.connect(on_error)
+	pump(client.poll.bind(0.0))
+	client.start()
+
+	var got_error := await wait_until(func(): return failed[0], 3000)
+	check(got_error, "websocket connection failure reports an error")
+	check(not client.is_ready(), "failed websocket client is not ready")
+
+	client.stop()
+	pumps.clear()
+	clear_errors()
+	await wait_frames(2)
+
+
+func test_websocket_tls() -> void:
+	test_start("websocket tls")
+	clear_errors()
+
+	var port := 19253
+	var crypto := Crypto.new()
+	var key := crypto.generate_rsa(2048)
+	var certificate := crypto.generate_self_signed_certificate(key, "CN=localhost")
+	check(key != null and certificate != null, "self-signed TLS certificate generated")
+	if key == null or certificate == null:
+		return
+
+	var server_options := Courier.ServerOptions.new()
+	server_options.host = "127.0.0.1"
+	server_options.port = port
+	server_options.max_clients = 2
+
+	var server := Courier.Server.new(
+		Courier.WebSocketTransportServer.new(true, certificate, key),
+		server_options
+	)
+	server_ref = server
+	server.register(&"t", [Callable(self, "s_untyped")])
+	server.error.connect(on_error)
+	check_eq(server.start(), OK, "wss server starts")
+
+	var client_options := Courier.ClientOptions.new()
+	client_options.host = "127.0.0.1"
+	client_options.port = port
+	var client := Courier.Client.new(
+		Courier.WebSocketTransportClient.new(true, 8, TLSOptions.client_unsafe()),
+		client_options
+	)
+	client.error.connect(on_error)
+
+	pump(server.poll.bind(0.0))
+	pump(client.poll.bind(0.0))
+	client.start()
+
+	var ready := await wait_until(func(): return client.is_ready(), 5000)
+	check(ready, "wss client connects")
+	if ready:
+		var result = await client.invoke(&"t.s_untyped", [1, "tls"], RPC_TIMEOUT)
+		check_eq(result, [1, "tls"], "wss invoke round trip")
 
 	await cleanup(server, client)
