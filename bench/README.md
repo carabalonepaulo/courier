@@ -105,22 +105,22 @@ v1: next_deadline check (inline)  1000000 ops     56.08 ms    56.08 ns/op
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
 -- ENet loopback, Courier v1 (poll budget 2.0 ms)
-new sequential poll: avg 75.5 us, max 214.0 us, n=201 (budget 2.0 ms)
-sequential x100: 696.83 ms, 6968.3 us/invoke, 144 invoke/s, bad=0
-new parallel poll: avg 959.6 us, max 2558.0 us, n=9 (budget 2.0 ms)
-parallel x256: 28.05 ms, 9128 invoke/s, bad=0
+new sequential poll: avg 82.2 us, max 164.0 us, n=201 (budget 2.0 ms)
+sequential x100: 696.82 ms, 6968.2 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 1052.8 us, max 2660.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.41 ms, 9012 invoke/s, bad=0
 
 -- ENet loopback, Courier v1 (budget off)
-new sequential poll: avg 72.3 us, max 109.0 us, n=201 (budget off)
-sequential x100: 696.88 ms, 6968.8 us/invoke, 143 invoke/s, bad=0
-new parallel poll: avg 1645.6 us, max 2836.0 us, n=5 (budget off)
-parallel x256: 16.21 ms, 15792 invoke/s, bad=0
+new sequential poll: avg 82.1 us, max 129.0 us, n=201 (budget off)
+sequential x100: 696.90 ms, 6969.0 us/invoke, 143 invoke/s, bad=0
+new parallel poll: avg 2963.0 us, max 3033.0 us, n=3 (budget off)
+parallel x256: 12.57 ms, 20372 invoke/s, bad=0
 
 -- ENet loopback, legacy prototype (no budget)
-legacy sequential poll: avg 29.7 us, max 99.0 us, n=601 (budget off)
-sequential x100: 2076.75 ms, 20767.5 us/invoke, 48 invoke/s, bad=0
-legacy parallel poll: avg 21.8 us, max 2106.0 us, n=1027 (budget off)
-parallel x256: 3539.54 ms, 72 invoke/s, bad=0
+legacy sequential poll: avg 36.4 us, max 152.0 us, n=601 (budget off)
+sequential x100: 2076.74 ms, 20767.4 us/invoke, 48 invoke/s, bad=0
+legacy parallel poll: avg 23.3 us, max 1996.0 us, n=1027 (budget off)
+parallel x256: 3539.51 ms, 72 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -160,12 +160,15 @@ process and will differ on a real network.
   full scan before the `_next_deadline` optimization was ~46 µs.
 - **Wire size**: EXEC/INVOKE grew by 8 bytes because they carry two Variant ints
   instead of one. Serialization time is unchanged. RESULT/ERROR are unchanged.
-- **ENet / poll budget**: with 256 parallel invokes, the default 2 ms budget
-  produced a **max poll of 2.558 ms** (best-effort: one event/batch can overshoot)
-  and 9.1k invoke/s; without a budget the same run hit **2.836 ms** and 15.8k
-  invoke/s. The budget reduces per-tick exposure at the cost of batching less
-  work. The legacy prototype reached 2.1 ms max but only 72 invoke/s and needed
-  1027 polls for the same 256 invokes. A single synchronous handler cannot be
-  preempted, so the cap is between events/packets, not a hard real-time bound.
-  Loopback sequential went from 48 to 144 invoke/s. Parallel numbers vary
+- **ENet / poll budget**: the budget lives only in `Client.poll()`/`Server.poll()`;
+  transports expose `poll_once()` and never see time. With 256 parallel invokes,
+  the default 2 ms budget produced a **max poll of 2.660 ms** (best-effort: one
+  event/batch can overshoot) and 9.0k invoke/s; without a budget the same run hit
+  **3.033 ms** and 20.4k invoke/s. The transport-internal budget version measured
+  2.558 ms / 9.1k budgeted and 2.836 ms / 15.8k unbudgeted, so moving the budget
+  to the RPC layer was within noise (~1% slower budgeted) and slightly faster
+  unbudgeted. The legacy prototype reached ~2.0 ms max but only 72 invoke/s and
+  needed 1027 polls for the same 256 invokes. A single synchronous handler cannot
+  be preempted, so the cap is between `poll_once()` calls, not a hard real-time
+  bound. Loopback sequential went from 48 to 144 invoke/s. Parallel numbers vary
   noticeably between runs.

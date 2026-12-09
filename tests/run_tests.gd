@@ -325,18 +325,29 @@ func test_registry() -> void:
 	check(Protocol.error_name(Protocol.ErrorCode.TIMEOUT) == "timeout", "error_name works")
 
 
-class ProbeClientTransport extends Courier.TransportClient:
-	var deadline_us := -1
+class BudgetProbeClient extends Courier.TransportClient:
+	var calls := 0
+	var max_work := 3
+	var delay_us := 0
 
-	func poll_budgeted(_dt: float, deadline := 0) -> void:
-		deadline_us = deadline
+	func poll_once(_dt: float) -> bool:
+		if calls >= max_work:
+			return false
+		calls += 1
+		if delay_us > 0:
+			OS.delay_usec(delay_us)
+		return true
 
 
-class ProbeServerTransport extends Courier.TransportServer:
-	var deadline_us := -1
+class BudgetProbeServer extends Courier.TransportServer:
+	var calls := 0
+	var max_work := 3
 
-	func poll_budgeted(_dt: float, deadline := 0) -> void:
-		deadline_us = deadline
+	func poll_once(_dt: float) -> bool:
+		if calls >= max_work:
+			return false
+		calls += 1
+		return true
 
 
 # ---------------------------------------------------------------------------
@@ -347,35 +358,33 @@ class ProbeServerTransport extends Courier.TransportServer:
 func test_poll_budget() -> void:
 	test_start("poll budget")
 
-	var client_probe := ProbeClientTransport.new()
+	var probe := BudgetProbeClient.new()
+	probe.max_work = 3
 	var client_options := Courier.ClientOptions.new()
-	client_options.poll_budget_ms = 1.5
-	var client := Courier.Client.new(client_probe, client_options)
-
-	var before := Time.get_ticks_usec()
-	client.poll(0.0)
-	check(client_probe.deadline_us > before, "client passes an absolute deadline")
-	check(
-		client_probe.deadline_us <= Time.get_ticks_usec() + 2000,
-		"client deadline is close to the requested budget"
-	)
-
 	client_options.poll_budget_ms = 0.0
+	var client := Courier.Client.new(probe, client_options)
 	client.poll(0.0)
-	check_eq(client_probe.deadline_us, 0, "client budget 0 disables the deadline")
+	check_eq(probe.calls, 3, "budget 0 drains until poll_once returns false")
 
-	var server_probe := ProbeServerTransport.new()
+	var slow := BudgetProbeClient.new()
+	slow.max_work = 1000
+	slow.delay_us = 400
+	client_options.poll_budget_ms = 1.0
+	var slow_client := Courier.Client.new(slow, client_options)
+	var started := Time.get_ticks_usec()
+	slow_client.poll(0.0)
+	var elapsed := Time.get_ticks_usec() - started
+	check(slow.calls >= 1, "budget loop processes work")
+	check(slow.calls < 50, "budget loop stops near the deadline")
+	check(elapsed >= 1000, "budget spends at least the requested time")
+
+	var server_probe := BudgetProbeServer.new()
+	server_probe.max_work = 2
 	var server_options := Courier.ServerOptions.new()
-	server_options.poll_budget_ms = 1.0
-	var server := Courier.Server.new(server_probe, server_options)
-
-	before = Time.get_ticks_usec()
-	server.poll(0.0)
-	check(server_probe.deadline_us > before, "server passes an absolute deadline")
-
 	server_options.poll_budget_ms = 0.0
+	var server := Courier.Server.new(server_probe, server_options)
 	server.poll(0.0)
-	check_eq(server_probe.deadline_us, 0, "server budget 0 disables the deadline")
+	check_eq(server_probe.calls, 2, "server drains until poll_once returns false")
 
 
 # ---------------------------------------------------------------------------

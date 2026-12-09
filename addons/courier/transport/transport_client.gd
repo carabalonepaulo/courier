@@ -26,15 +26,23 @@ func connect_to_server(_host: String, _port: int) -> void:
 	pass
 
 
+const Protocol = preload("res://addons/courier/core/protocol.gd")
+const MAX_POLL_STEPS := Protocol.MAX_POLL_STEPS
+
+
 func poll(_dt: float) -> void:
 	pass
 
 
-## Deadline-aware poll used by Courier. [param deadline_us] is an absolute
-## [method Time.get_ticks_usec] value, or 0 for no limit. Custom transports that
-## do not override this fall back to [method poll] without a budget.
-func poll_budgeted(dt: float, _deadline_us := 0) -> void:
+## Processes one unit of work (one event, packet or tick) and returns true when
+## it did something. Client/Server.poll() calls this repeatedly and owns the time
+## budget; transports never receive a deadline.
+##
+## The default implementation keeps old custom transports working: it calls
+## [method poll] once and returns false, so the RPC loop stops immediately.
+func poll_once(dt: float) -> bool:
 	poll(dt)
+	return false
 
 
 func send(_buf: PackedByteArray) -> void:

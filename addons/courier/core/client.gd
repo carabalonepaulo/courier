@@ -61,11 +61,8 @@ func stop() -> void:
 ## At most [member ClientOptions.poll_budget_ms] milliseconds are spent on
 ## packet processing per call. Remaining packets are left for the next poll.
 func poll(dt: float = 0.0) -> void:
-	var deadline := 0
-	if _options.poll_budget_ms > 0.0:
-		deadline = Time.get_ticks_usec() + int(_options.poll_budget_ms * 1000.0)
-
-	_transport.poll_budgeted(dt, deadline)
+	var deadline := _make_deadline(_options.poll_budget_ms)
+	_poll_transport(_transport, dt, deadline)
 
 	if _should_run and not _ready and _options.handshake_timeout_ms > 0:
 		if Time.get_ticks_msec() - _started_at > _options.handshake_timeout_ms:

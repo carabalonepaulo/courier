@@ -2,8 +2,6 @@ extends "res://addons/courier/transport/transport_server.gd"
 
 ## ENet (UDP, reliable ordered) server transport.
 
-const MAX_EVENTS_PER_POLL := 256
-
 var _enet_host: ENetConnection
 var _peers: Dictionary[int, ENetPacketPeer] = {}
 var _next_id := 0
@@ -27,57 +25,48 @@ func open(host: String, port: int, max_clients: int) -> Error:
 
 
 func poll(dt: float) -> void:
-	poll_budgeted(dt, 0)
-
-
-func poll_budgeted(_dt: float, deadline_us := 0) -> void:
-	if _enet_host == null:
-		return
-
-	for i in MAX_EVENTS_PER_POLL:
-		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
-		var ev := _enet_host.service(0)
-		if ev[0] == ENetConnection.EventType.EVENT_NONE:
+	for i in MAX_POLL_STEPS:
+		if not poll_once(dt):
 			break
 
-		match ev[0]:
-			ENetConnection.EventType.EVENT_ERROR:
-				error.emit()
 
-			ENetConnection.EventType.EVENT_CONNECT:
-				var peer := ev[1] as ENetPacketPeer
-				if peer == null:
-					continue
+func poll_once(_dt: float) -> bool:
+	if _enet_host == null:
+		return false
 
+	var ev := _enet_host.service(0)
+	if ev[0] == ENetConnection.EventType.EVENT_NONE:
+		return false
+
+	match ev[0]:
+		ENetConnection.EventType.EVENT_ERROR:
+			error.emit()
+
+		ENetConnection.EventType.EVENT_CONNECT:
+			var peer := ev[1] as ENetPacketPeer
+			if peer != null:
 				var id := _next_id
 				_next_id += 1
 				peer.set_meta(&"conn_id", id)
 				_peers[id] = peer
 				client_connected.emit(id)
 
-			ENetConnection.EventType.EVENT_DISCONNECT:
-				var peer := ev[1] as ENetPacketPeer
-				if peer == null:
-					continue
-
+		ENetConnection.EventType.EVENT_DISCONNECT:
+			var peer := ev[1] as ENetPacketPeer
+			if peer != null:
 				var id: int = peer.get_meta(&"conn_id", -1)
-				if id < 0:
-					continue
+				if id >= 0:
+					_peers.erase(id)
+					client_disconnected.emit(id)
 
-				_peers.erase(id)
-				client_disconnected.emit(id)
-
-			ENetConnection.EventType.EVENT_RECEIVE:
-				var peer := ev[1] as ENetPacketPeer
-				if peer == null:
-					continue
-
+		ENetConnection.EventType.EVENT_RECEIVE:
+			var peer := ev[1] as ENetPacketPeer
+			if peer != null:
 				var id: int = peer.get_meta(&"conn_id", -1)
-				if id < 0 or not _peers.has(id):
-					continue
+				if id >= 0 and _peers.has(id):
+					packet_received.emit(id, peer.get_packet())
 
-				packet_received.emit(id, peer.get_packet())
+	return true
 
 
 func send_to(target: Variant, buf: PackedByteArray) -> void:

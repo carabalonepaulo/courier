@@ -4,9 +4,7 @@ extends "res://addons/courier/transport/transport_server.gd"
 ## enable TLS (wss://). It accepts plain TCP streams through TCPServer, so the
 ## transport also works in headless builds.
 
-const Protocol = preload("res://addons/courier/core/protocol.gd")
 const MAX_PACKETS_PER_TICK := 8
-const MAX_ACCEPTS_PER_POLL := 16
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE
 
 var _secure := false
@@ -65,22 +63,31 @@ func open(host: String, port: int, max_clients: int) -> Error:
 
 
 func poll(dt: float) -> void:
-	poll_budgeted(dt, 0)
+	for i in _max_packets_per_tick:
+		if not poll_once(dt):
+			break
 
 
-func poll_budgeted(_dt: float, deadline_us := 0) -> void:
+func poll_once(_dt: float) -> bool:
 	if _server == null:
-		return
+		return false
 
-	_try_accept(deadline_us)
+	var did_work := false
+
+	if _server.is_connection_available():
+		if _peers.size() + _tls.size() >= _max_clients:
+			var drop := _server.take_connection()
+			if drop != null:
+				drop.disconnect_from_host()
+		else:
+			_accept_one()
+		did_work = true
 
 	for peer_id in _tls.keys():
-		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
-
 		var tls := _tls[peer_id] as StreamPeerTLS
 		if tls == null:
 			_close_peer(peer_id)
+			did_work = true
 			continue
 
 		tls.poll()
@@ -91,22 +98,24 @@ func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 				ws.outbound_buffer_size = BUFFER_SIZE
 				if ws.accept_stream(tls) != OK:
 					_close_peer(peer_id)
+					did_work = true
 					continue
 				_tls.erase(peer_id)
 				_peers[peer_id] = ws
+				did_work = true
 
 			StreamPeerTLS.STATUS_ERROR, \
 			StreamPeerTLS.STATUS_ERROR_HOSTNAME_MISMATCH, \
 			StreamPeerTLS.STATUS_DISCONNECTED:
 				_close_peer(peer_id)
+				did_work = true
 
+	var packet_read := false
 	for peer_id in _peers.keys():
-		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
-
 		var peer := _peers[peer_id] as WebSocketPeer
 		if peer == null:
 			_disconnect_peer(peer_id)
+			did_work = true
 			continue
 
 		peer.poll()
@@ -115,14 +124,17 @@ func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 				if not _connected.has(peer_id):
 					_connected[peer_id] = true
 					client_connected.emit(peer_id)
-
-				for i in mini(_max_packets_per_tick, peer.get_available_packet_count()):
-					if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-						return
+					did_work = true
+				elif not packet_read and peer.get_available_packet_count() > 0:
 					packet_received.emit(peer_id, peer.get_packet())
+					packet_read = true
+					did_work = true
 
 			WebSocketPeer.STATE_CLOSED:
 				_disconnect_peer(peer_id)
+				did_work = true
+
+	return did_work
 
 
 func send_to(target: Variant, buf: PackedByteArray) -> void:
@@ -168,22 +180,6 @@ func close() -> void:
 	_tls.clear()
 	_connected.clear()
 	_notify_closed()
-
-
-func _try_accept(deadline_us := 0) -> void:
-	for i in MAX_ACCEPTS_PER_POLL:
-		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
-		if not _server.is_connection_available():
-			return
-
-		if _peers.size() + _tls.size() >= _max_clients:
-			var drop := _server.take_connection()
-			if drop != null:
-				drop.disconnect_from_host()
-			return
-
-		_accept_one()
 
 
 func _accept_one() -> void:

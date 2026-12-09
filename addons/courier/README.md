@@ -242,19 +242,19 @@ contract:
 ```gdscript
 class MyClientTransport extends Courier.TransportClient:
 	func connect_to_server(host: String, port: int) -> void: ...
-	func poll(dt: float) -> void: ...
+	func poll(dt: float) -> void: ...          # raw convenience, optional
+	func poll_once(dt: float) -> bool: ...     # one packet/event; true if it did work
 	func send(buf: PackedByteArray) -> void: ...
 	func close() -> void: ...
-
-	# Optional: honor the poll budget. deadline_us is an absolute
-	# Time.get_ticks_usec() value, or 0 for no limit.
-	func poll_budgeted(dt: float, deadline_us: int) -> void:
-		poll(dt)
 ```
 
-The base `poll_budgeted` falls back to `poll(dt)`, so existing custom transports
-keep working without a budget. Override it to stop between frames/events when the
-deadline is reached.
+`Client.poll()`/`Server.poll()` call `poll_once()` repeatedly and own the time
+budget; transports never receive a deadline. Return `true` when the call
+processed one unit (one event, packet or tick) and `false` when there is no work.
+
+The base `poll_once` calls `poll(dt)` once and returns `false`, so custom
+transports written for the old one-method contract keep working — but they do
+not enforce the budget until they override `poll_once`.
 
 Client transports emit `connected`, `disconnected`, `packet_received(PackedByteArray)`,
 `error`, and `closed`. Server transports emit `client_connected(id)`,

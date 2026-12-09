@@ -8,6 +8,10 @@ const PROTOCOL_VERSION := 1
 ## Packets larger than this are rejected by the server before deserialization.
 const MAX_PACKET_SIZE := 8 * 1024 * 1024
 
+## Safety cap for a single poll when the budget is disabled or a transport keeps
+## reporting work. The time budget is enforced by Client/Server.poll().
+const MAX_POLL_STEPS := 4096
+
 ## Packet actions. EXEC is a one-way call. INVOKE waits for RESULT or ERROR.
 enum {
 	EXEC,

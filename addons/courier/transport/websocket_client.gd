@@ -2,7 +2,6 @@ extends "res://addons/courier/transport/transport_client.gd"
 
 ## WebSocket (TCP) client transport. [param secure] selects wss://.
 
-const Protocol = preload("res://addons/courier/core/protocol.gd")
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE
 
@@ -37,14 +36,14 @@ func connect_to_server(host: String, port: int) -> void:
 
 
 func poll(dt: float) -> void:
-	poll_budgeted(dt, 0)
+	for i in _max_packets_per_tick:
+		if not poll_once(dt):
+			break
 
 
-func poll_budgeted(_dt: float, deadline_us := 0) -> void:
+func poll_once(_dt: float) -> bool:
 	if _client == null:
-		return
-	if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-		return
+		return false
 
 	_client.poll()
 	var state := _client.get_ready_state()
@@ -53,13 +52,14 @@ func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 		if not _connected:
 			_connected = true
 			connected.emit()
+			return true
 
-		for i in mini(_max_packets_per_tick, _client.get_available_packet_count()):
-			if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-				return
+		if _client.get_available_packet_count() > 0:
 			packet_received.emit(_client.get_packet())
+			return true
+		return false
 
-	elif state == WebSocketPeer.STATE_CLOSED:
+	if state == WebSocketPeer.STATE_CLOSED:
 		var was_connected := _connected
 		_connected = false
 		_client = null
@@ -68,6 +68,9 @@ func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 		else:
 			error.emit()
 		_notify_closed()
+		return false
+
+	return false
 
 
 func send(buf: PackedByteArray) -> void:

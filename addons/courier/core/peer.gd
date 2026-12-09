@@ -66,6 +66,24 @@ func _path_pair(fn_path: StringName) -> Vector2i:
 	return pair
 
 
+func _make_deadline(budget_ms: float) -> int:
+	if budget_ms > 0.0:
+		return Time.get_ticks_usec() + int(budget_ms * 1000.0)
+	return 0
+
+
+## Drains transport.poll_once() until it has no work or the deadline is reached.
+## This is the only place where the poll budget is enforced.
+func _poll_transport(transport, dt: float, deadline_us: int) -> void:
+	var steps := 0
+	while steps < Protocol.MAX_POLL_STEPS:
+		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+			return
+		if not transport.poll_once(dt):
+			return
+		steps += 1
+
+
 ## [param request_owner] is optional. When set, it must expose
 ## [code]pending_incoming[/code]; the counter is decremented when an INVOKE
 ## finishes (success or validation error). This avoids allocating a Callable per

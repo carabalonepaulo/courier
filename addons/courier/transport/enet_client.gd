@@ -3,8 +3,6 @@ extends "res://addons/courier/transport/transport_client.gd"
 ## ENet (UDP, reliable ordered) client transport.
 ## ENet is connection-oriented on top of UDP and works well for games.
 
-const MAX_EVENTS_PER_POLL := 256
-
 var _enet_host: ENetConnection
 var _peer: ENetPacketPeer
 
@@ -34,36 +32,37 @@ func connect_to_server(host: String, port: int) -> void:
 
 
 func poll(dt: float) -> void:
-	poll_budgeted(dt, 0)
-
-
-func poll_budgeted(_dt: float, deadline_us := 0) -> void:
-	if _enet_host == null:
-		return
-
-	for i in MAX_EVENTS_PER_POLL:
-		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
-			return
-		var ev := _enet_host.service(0)
-		if ev[0] == ENetConnection.EventType.EVENT_NONE:
+	for i in MAX_POLL_STEPS:
+		if not poll_once(dt):
 			break
 
-		match ev[0]:
-			ENetConnection.EventType.EVENT_ERROR:
-				error.emit()
 
-			ENetConnection.EventType.EVENT_CONNECT:
-				_peer = ev[1] as ENetPacketPeer
-				connected.emit()
+func poll_once(_dt: float) -> bool:
+	if _enet_host == null:
+		return false
 
-			ENetConnection.EventType.EVENT_DISCONNECT:
-				_peer = null
-				disconnected.emit()
+	var ev := _enet_host.service(0)
+	if ev[0] == ENetConnection.EventType.EVENT_NONE:
+		return false
 
-			ENetConnection.EventType.EVENT_RECEIVE:
-				var peer := ev[1] as ENetPacketPeer
-				if peer != null:
-					packet_received.emit(peer.get_packet())
+	match ev[0]:
+		ENetConnection.EventType.EVENT_ERROR:
+			error.emit()
+
+		ENetConnection.EventType.EVENT_CONNECT:
+			_peer = ev[1] as ENetPacketPeer
+			connected.emit()
+
+		ENetConnection.EventType.EVENT_DISCONNECT:
+			_peer = null
+			disconnected.emit()
+
+		ENetConnection.EventType.EVENT_RECEIVE:
+			var peer := ev[1] as ENetPacketPeer
+			if peer != null:
+				packet_received.emit(peer.get_packet())
+
+	return true
 
 
 func send(buf: PackedByteArray) -> void:
