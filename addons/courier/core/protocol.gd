@@ -1,12 +1,27 @@
 extends RefCounted
 
 ## Wire protocol constants and helpers shared by both peers.
+##
+## Packets are Variant arrays serialized with [method @GlobalScope.var_to_bytes]:
+## [codeblock]
+## EXEC      [EXEC, ns_id, fn_id, args]
+## INVOKE    [INVOKE, ns_id, fn_id, args, task_id]
+## RESULT    [RESULT, task_id, value]
+## ERROR     [ERROR, task_id, code, message]
+## HELLO     [HELLO, protocol_version]
+## HELLO_ACK [HELLO_ACK, protocol_version]
+## REJECT    [REJECT, protocol_version, reason]
+## [/codeblock]
+## [code]ns_id[/code] and [code]fn_id[/code] are 32-bit [method String.hash] values.
+## EXEC is one-way; INVOKE is resolved by RESULT or ERROR.
 
 ## Bump this whenever the packet layout changes.
 const PROTOCOL_VERSION := 1
 
 ## Packets larger than this are rejected by the server before deserialization.
-const MAX_PACKET_SIZE := 8 * 1024 * 1024
+## Maximum size of one serialized RPC packet, in bytes. Also used as the
+## per-connection buffer size by the WebSocket transports.
+const MAX_PACKET_SIZE := 64 * 1024
 
 ## Safety cap for a single poll when the budget is disabled or a transport keeps
 ## reporting work. The time budget is enforced by Client/Server.poll().

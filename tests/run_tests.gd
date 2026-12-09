@@ -544,8 +544,8 @@ func test_enet_basic() -> void:
 	var async_result = await client.invoke(&"t.s_async", [5], RPC_TIMEOUT)
 	check_eq(async_result, 10, "invoke awaits an async handler")
 
-	var blob = await client.invoke(&"t.s_blob", [100000], RPC_TIMEOUT)
-	check(blob is PackedByteArray and blob.size() == 100000, "enet large response")
+	var blob = await client.invoke(&"t.s_blob", [60000], RPC_TIMEOUT)
+	check(blob is PackedByteArray and blob.size() == 60000, "enet large response")
 
 	var sender_result = await client.invoke(&"t.s_sender", [], RPC_TIMEOUT)
 	check_eq(sender_result, client_id, "sender_id is correct for a sync handler")
@@ -912,13 +912,13 @@ func test_websocket() -> void:
 		var missing = await client.invoke(&"t.missing", [], RPC_TIMEOUT)
 		check_eq(missing, null, "websocket unknown function returns null")
 
-		var blob = await client.invoke(&"t.s_blob", [100000], RPC_TIMEOUT)
-		check(blob is PackedByteArray and blob.size() == 100000, "websocket large response")
+		var blob = await client.invoke(&"t.s_blob", [60000], RPC_TIMEOUT)
+		check(blob is PackedByteArray and blob.size() == 60000, "websocket large response")
 
 		var payload := PackedByteArray()
-		payload.resize(100000)
+		payload.resize(60000)
 		var payload_size = await client.invoke(&"t.s_size", [payload], RPC_TIMEOUT)
-		check_eq(payload_size, 100000, "websocket large request")
+		check_eq(payload_size, 60000, "websocket large request")
 
 		var remaining := [64]
 		var bad := [0]
