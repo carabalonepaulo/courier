@@ -25,7 +25,9 @@ var port_counter := 19300
 var _bench_server
 var _flat: Dictionary = {}
 var _two: Dictionary = {}
+var _ns_funcs: Dictionary = {}
 var _flat_key := 0
+var _lookup_key := 0
 var _two_ns := 0
 var _two_fn := 0
 var _lookup_registry := Registry.new()
@@ -104,6 +106,7 @@ func _run() -> void:
 	_bench_tasks()
 	_bench_invoke_callback()
 	_bench_server_send()
+	_bench_async_call()
 	_bench_expiry()
 	_bench_serialization()
 
@@ -211,8 +214,10 @@ func _setup_micro() -> void:
 		if not _two.has(ids[0]):
 			_two[ids[0]] = {}
 			_two_lookup.data[ids[0]] = {}
+			_ns_funcs[ids[0]] = {}
 		_two[ids[0]][ids[1]] = i
 		_two_lookup.data[ids[0]][ids[1]] = i
+		_ns_funcs[ids[0]][ids[1]] = i
 		var key := (ids[0] << 32) | (ids[1] & 0xFFFFFFFF)
 		_flat_lookup.data[key] = i
 		_flat_static_lookup.data[key] = i
@@ -224,6 +229,7 @@ func _setup_micro() -> void:
 	_flat_key = (&"ns0.fn0").hash()
 	_lookup_ns = hot[0]
 	_lookup_fn = hot[1]
+	_lookup_key = (_lookup_ns << 32) | (_lookup_fn & 0xFFFFFFFF)
 
 	_validate_registry.register(&"bench", [Callable(self, "bench_echo")])
 	_validate_info = _validate_registry.lookup(
@@ -375,6 +381,35 @@ func mb_lookup_direct_table(n: int) -> int:
 	return acc
 
 
+func mb_lookup_two_dispatch(n: int) -> int:
+	var acc := 0
+	for i in n:
+		var ns = _lookup_registry._namespaces.get(_lookup_ns)
+		var info = null
+		if ns != null:
+			info = ns["funcs"].get(_lookup_fn)
+		acc ^= int(info != null)
+	return acc
+
+
+func mb_lookup_direct_precomputed(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_lookup_registry.functions.get(_lookup_key) != null)
+	return acc
+
+
+func mb_lookup_ns_funcs(n: int) -> int:
+	var acc := 0
+	for i in n:
+		var funcs = _ns_funcs.get(_lookup_ns)
+		var info = null
+		if funcs != null:
+			info = funcs.get(_lookup_fn)
+		acc ^= int(info != null)
+	return acc
+
+
 func mb_lookup_two_method(n: int) -> int:
 	var acc := 0
 	for i in n:
@@ -404,6 +439,9 @@ func _bench_lookup() -> void:
 	measure("v1 shape: method, flat static key", 500000, mb_lookup_flat_static)
 	measure("v1 actual Registry.lookup", 500000, mb_lookup_registry)
 	measure("v1 hot dispatch (direct table)", 500000, mb_lookup_direct_table)
+	measure("v1 flat, precomputed key", 500000, mb_lookup_direct_precomputed)
+	measure("v1 ns -> funcs direct map", 500000, mb_lookup_ns_funcs)
+	measure("v1 two-level dispatch (inline)", 500000, mb_lookup_two_dispatch)
 	measure("direct two-level (reference)", 500000, mb_lookup_two)
 
 
@@ -493,10 +531,34 @@ func mb_validate_inline_simple(n: int) -> int:
 	return acc
 
 
+func mb_validate_inline_float(n: int) -> int:
+	var info = _validate_info
+	var args := [1, "x", 2.5]
+	var acc := 0
+	for i in n:
+		var count := args.size()
+		var valid: bool = count >= info.min_args and (info.max_args < 0 or count <= info.max_args)
+		if valid:
+			var types: Array = info.args_ty
+			var checked := mini(count, types.size())
+			for j in checked:
+				var expected: int = types[j]
+				var actual := typeof(args[j])
+				if actual == expected:
+					continue
+				if expected == TYPE_FLOAT and actual == TYPE_INT:
+					continue
+				valid = false
+				break
+		acc += 1 if valid else 0
+	return acc
+
+
 func _bench_validate() -> void:
 	tlog("-- argument validation (3 typed args)")
 	measure("legacy: exact type loop", 200000, mb_validate_old)
 	measure("v1 general: float branch", 200000, mb_validate_new)
+	measure("v1 inline float (target)", 200000, mb_validate_inline_float)
 	measure("v1 simple: Registry.validate", 200000, mb_validate_simple)
 	measure("v1 inline simple (target)", 200000, mb_validate_inline_simple)
 
@@ -567,6 +629,24 @@ func mb_task_release_flag(n: int) -> int:
 	return pool.size()
 
 
+func mb_task_path_string(n: int) -> int:
+	var path := &"bench.bench_echo_int"
+	var acc := 0
+	for i in n:
+		var text := String(path)
+		acc += text.length()
+	return acc
+
+
+func mb_task_path_stringname(n: int) -> int:
+	var path := &"bench.bench_echo_int"
+	var acc := 0
+	for i in n:
+		var text: StringName = path
+		acc += text.length()
+	return acc
+
+
 func _bench_tasks() -> void:
 	tlog("-- task acquire/release with 768 active")
 	measure("legacy: Array.find(null)", 20000, mb_task_old)
@@ -574,6 +654,9 @@ func _bench_tasks() -> void:
 	tlog("-- release with a full free list (768 tasks)")
 	measure("before: free.has(task) scan", 2000, mb_task_release_has)
 	measure("after: pooled flag", 20000, mb_task_release_flag)
+	tlog("-- task path storage (per invoke)")
+	measure("before: String(fn_path)", 500000, mb_task_path_string)
+	measure("after: StringName direct", 500000, mb_task_path_stringname)
 
 
 func _bench_finish(callback: Callable) -> void:
@@ -645,6 +728,34 @@ func _bench_server_send() -> void:
 	measure("after: inlined _send_to_peer", 200000, mb_server_send)
 
 
+func bench_sync_noop() -> void:
+	sink += 1
+
+
+func bench_async_noop() -> void:
+	if false:
+		await process_frame
+	sink += 1
+
+
+func mb_call_sync(n: int) -> int:
+	for i in n:
+		bench_sync_noop()
+	return sink
+
+
+func mb_call_async(n: int) -> int:
+	for i in n:
+		bench_async_noop()
+	return sink
+
+
+func _bench_async_call() -> void:
+	tlog("-- sync vs async call (EXEC path)")
+	measure("sync function", 500000, mb_call_sync)
+	measure("async function, no await taken", 500000, mb_call_async)
+
+
 func mb_expire_scan(n: int) -> int:
 	var pool := TaskPool.new()
 	for i in 512:
@@ -671,10 +782,26 @@ func mb_expire_new(n: int) -> int:
 	return pool.size()
 
 
+func mb_expire_inline(n: int) -> int:
+	var pool := TaskPool.new()
+	for i in 512:
+		pool.acquire(&"bench")
+
+	var now := Time.get_ticks_msec()
+	var noop := func(_code, _message): pass
+	var acc := 0
+	for i in n:
+		if pool._next_deadline != 0 and now >= pool._next_deadline:
+			pool.expire(now, noop)
+		acc += 1
+	return acc
+
+
 func _bench_expiry() -> void:
 	tlog("-- poll() expiry check with 512 pending tasks and no deadlines")
 	measure("v1 before skip: scan active", 5000, mb_expire_scan)
-	measure("v1: next_deadline skip", 1000000, mb_expire_new)
+	measure("v1: next_deadline skip (method)", 1000000, mb_expire_new)
+	measure("v1: next_deadline check (inline)", 1000000, mb_expire_inline)
 
 
 func mb_serialize_old(n: int) -> int:

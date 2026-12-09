@@ -17,7 +17,7 @@ var _next_deadline := 0
 
 
 ## Allocates a task or returns null when [member max_active] is reached.
-func acquire(path: String, deadline := 0) -> Task:
+func acquire(path: StringName, deadline := 0) -> Task:
 	if max_active > 0 and _active.size() >= max_active:
 		return null
 
@@ -62,6 +62,15 @@ func complete(task: Task, value: Variant) -> void:
 
 func get_task(id: int) -> Task:
 	return _active.get(id)
+
+
+## Removes and returns a pending task, or null if the id is unknown/late.
+func take(id: int) -> Task:
+	var task: Task = _active.get(id)
+	if task == null:
+		return null
+	_active.erase(id)
+	return task
 
 
 func size() -> int:

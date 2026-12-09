@@ -76,7 +76,8 @@ func poll(dt: float = 0.0) -> void:
 				_kick(id, "handshake timed out")
 			continue
 
-		state.pool.expire(now, _report)
+		if state.pool._next_deadline != 0 and now >= state.pool._next_deadline:
+			state.pool.expire(now, _report)
 
 
 func is_running() -> bool:
@@ -109,6 +110,13 @@ func exec(target: Variant, fn_path: StringName, args: Array = []) -> void:
 		_report(Protocol.ErrorCode.INTERNAL, "failed to serialize packet")
 		return
 
+	if typeof(target) == TYPE_INT:
+		if _is_ready(target):
+			_transport.send_to(target, buf)
+		else:
+			_report(Protocol.ErrorCode.DISCONNECTED, "client %d is not connected" % target)
+		return
+
 	_send_target(target, buf)
 
 
@@ -133,7 +141,7 @@ func invoke(target: int, fn_path: StringName, args: Array = [], timeout_ms := 0)
 	if timeout_ms > 0:
 		deadline = Time.get_ticks_msec() + timeout_ms
 
-	var task = state.pool.acquire(String(fn_path), deadline)
+	var task = state.pool.acquire(fn_path, deadline)
 	if task == null:
 		_report(
 			Protocol.ErrorCode.BUSY,
@@ -339,11 +347,11 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 				_kick(client_id, "malformed RESULT packet")
 				return
 
-			var task = state.pool.get_task(packet[1])
+			var task = state.pool.take(packet[1])
 			if task == null:
 				# Late result after a timeout; expected, not an error.
 				return
-			state.pool.complete(task, packet[2])
+			task.complete(packet[2])
 
 		Protocol.ERROR:
 			if (
@@ -355,11 +363,11 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 				_kick(client_id, "malformed ERROR packet")
 				return
 
-			var task = state.pool.get_task(packet[1])
+			var task = state.pool.take(packet[1])
 			if task == null:
 				return
 			_report(packet[2], packet[3])
-			state.pool.complete(task, null)
+			task.complete(null)
 
 		_:
 			_kick(client_id, "unknown action %d" % action)

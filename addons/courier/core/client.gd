@@ -66,7 +66,9 @@ func poll(dt: float = 0.0) -> void:
 			_close_from_error("handshake timed out")
 			return
 
-	_pool.expire(Time.get_ticks_msec(), _report)
+	var now := Time.get_ticks_msec()
+	if _pool._next_deadline != 0 and now >= _pool._next_deadline:
+		_pool.expire(now, _report)
 
 
 func is_ready() -> bool:
@@ -114,7 +116,7 @@ func invoke(fn_path: StringName, args: Array = [], timeout_ms := 0) -> Variant:
 	if timeout_ms > 0:
 		deadline = Time.get_ticks_msec() + timeout_ms
 
-	var task := _pool.acquire(String(fn_path), deadline)
+	var task := _pool.acquire(fn_path, deadline)
 	if task == null:
 		_report(
 			Protocol.ErrorCode.BUSY,
@@ -161,7 +163,12 @@ func _send_packet(packet: Array) -> bool:
 
 
 func _send_to_peer(_peer_id: int, packet: Array) -> bool:
-	return _send_packet(packet)
+	var buf := var_to_bytes(packet)
+	if buf.is_empty():
+		_report(Protocol.ErrorCode.INTERNAL, "failed to serialize packet")
+		return false
+	_transport.send(buf)
+	return true
 
 
 func _flush_outbox() -> void:
@@ -316,11 +323,11 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed RESULT packet from server")
 				return
 
-			var task := _pool.get_task(packet[1])
+			var task = _pool.take(packet[1])
 			if task == null:
 				# Late result after a timeout; this is expected, not an error.
 				return
-			_pool.complete(task, packet[2])
+			task.complete(packet[2])
 
 		Protocol.ERROR:
 			if (
@@ -332,11 +339,11 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed ERROR packet from server")
 				return
 
-			var task := _pool.get_task(packet[1])
+			var task = _pool.take(packet[1])
 			if task == null:
 				return
 			_report(packet[2], packet[3])
-			_pool.complete(task, null)
+			task.complete(null)
 
 		_:
 			_report(Protocol.ErrorCode.PROTOCOL, "unknown action %d from server" % action)

@@ -6,7 +6,7 @@ extends RefCounted
 signal done(value: Variant)
 
 var id := 0
-var path := ""
+var path: StringName = &""
 var deadline := 0
 var completed := false
 var pooled := false
@@ -23,7 +23,7 @@ func complete(value: Variant) -> void:
 
 func reset() -> void:
 	id = 0
-	path = ""
+	path = &""
 	deadline = 0
 	completed = false
 	pooled = false

@@ -105,6 +105,23 @@ func _dispatch_request(
 				if typeof(args[i]) != types[i]:
 					args_valid = false
 					break
+	elif not info.has_untyped:
+		# Typed parameters, but at least one float (int -> float promotion) or a
+		# vararg with fully typed fixed arguments.
+		var count := args.size()
+		if count >= info.min_args and (info.max_args < 0 or count <= info.max_args):
+			args_valid = true
+			var types: Array = info.args_ty
+			var checked := mini(count, types.size())
+			for i in checked:
+				var expected: int = types[i]
+				var actual := typeof(args[i])
+				if actual == expected:
+					continue
+				if expected == TYPE_FLOAT and actual == TYPE_INT:
+					continue
+				args_valid = false
+				break
 	else:
 		args_valid = _registry.validate(info, args)
 

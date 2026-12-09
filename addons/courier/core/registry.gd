@@ -18,6 +18,8 @@ class MethodInfo extends RefCounted:
 	var max_args := 0
 	var vararg := false
 	var simple := true
+	var has_untyped := false
+	var has_float := false
 
 
 var _namespaces: Dictionary[int, Dictionary] = {}
@@ -123,6 +125,28 @@ func validate(info: MethodInfo, args: Array) -> bool:
 		return true
 
 	var checked := mini(count, types.size())
+	if not info.has_untyped:
+		# Float promotion only (or a vararg with fully typed fixed args).
+		for i in checked:
+			var expected: int = types[i]
+			var actual := typeof(args[i])
+			if actual == expected:
+				continue
+			if expected == TYPE_FLOAT and actual == TYPE_INT:
+				continue
+			return false
+		return true
+
+	if not info.has_float:
+		# Untyped wildcard only.
+		for i in checked:
+			var expected: int = types[i]
+			if expected == TYPE_NIL:
+				continue
+			if typeof(args[i]) != expected:
+				return false
+		return true
+
 	for i in checked:
 		var expected: int = types[i]
 		if expected == TYPE_NIL:
@@ -197,7 +221,11 @@ func _make_method_info(fn: Callable, ns_text: String, method_name: String) -> Me
 			for i in range(bound, total):
 				var arg_type := int(entry["args"][i]["type"])
 				info.args_ty.push_back(arg_type)
-				if arg_type == TYPE_NIL or arg_type == TYPE_FLOAT:
+				if arg_type == TYPE_NIL:
+					info.has_untyped = true
+					info.simple = false
+				elif arg_type == TYPE_FLOAT:
+					info.has_float = true
 					info.simple = false
 			return info
 
@@ -206,6 +234,7 @@ func _make_method_info(fn: Callable, ns_text: String, method_name: String) -> Me
 	var count := fn.get_argument_count()
 	info.vararg = false
 	info.simple = false
+	info.has_untyped = true
 	info.min_args = count
 	info.max_args = count
 	for i in count:
