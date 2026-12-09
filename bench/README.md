@@ -36,7 +36,11 @@ not shipped in the bundle.
 - **Packet serialization**: `var_to_bytes` and payload size for the same EXEC.
 - **ENet and WebSocket loopback**: sequential and parallel echo throughput,
   plus the **max poll duration** observed per variant. Courier runs with the
-  default `poll_budget_ms = 2.0`; the legacy prototype has no budget.
+  default `poll_budget_ms = 2.0` and with the budget off. The prototype runs
+  three ways: its native one-event-per-`poll()` behavior, a drained loop bounded
+  by the same 2 ms budget, and a drained loop without a budget. The drained
+  variants poll until no packet was handled or the budget expires, which is the
+  same discipline Courier's `poll_once()` loop uses.
 
 ## Sample result
 
@@ -104,28 +108,40 @@ v1: next_deadline check (inline)  1000000 ops     56.08 ms    56.08 ns/op
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
 -- ENet loopback, Courier v1 (poll budget 2.0 ms)
-new sequential poll: avg 86.8 us, max 178.0 us, n=201 (budget 2.0 ms)
-sequential x100: 696.83 ms, 6968.3 us/invoke, 144 invoke/s, bad=0
-new parallel poll: avg 1035.4 us, max 2618.0 us, n=9 (budget 2.0 ms)
-parallel x256: 28.41 ms, 9010 invoke/s, bad=0
+new sequential poll: avg 91.1 us, max 181.0 us, n=201 (budget 2.0 ms)
+sequential x100: 696.80 ms, 6968.0 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 1083.3 us, max 2691.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.69 ms, 8924 invoke/s, bad=0
 
 -- ENet loopback, Courier v1 (budget off)
-new sequential poll: avg 85.4 us, max 147.0 us, n=201 (budget off)
-sequential x100: 696.92 ms, 6969.2 us/invoke, 143 invoke/s, bad=0
-new parallel poll: avg 3076.0 us, max 3293.0 us, n=3 (budget off)
-parallel x256: 12.97 ms, 19738 invoke/s, bad=0
+new sequential poll: avg 92.8 us, max 146.0 us, n=201 (budget off)
+sequential x100: 696.85 ms, 6968.5 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 2980.0 us, max 3263.0 us, n=3 (budget off)
+parallel x256: 12.88 ms, 19879 invoke/s, bad=0
 
 -- WebSocket loopback, Courier v1 (poll budget 2.0 ms)
-new sequential poll: avg 85.2 us, max 142.0 us, n=199 (budget 2.0 ms)
-sequential x100: 689.96 ms, 6899.6 us/invoke, 145 invoke/s, bad=0
-new parallel poll: avg 1733.7 us, max 7311.0 us, n=11 (budget 2.0 ms)
-parallel x256: 35.52 ms, 7206 invoke/s, bad=0
+new sequential poll: avg 85.6 us, max 159.0 us, n=199 (budget 2.0 ms)
+sequential x100: 689.98 ms, 6899.8 us/invoke, 145 invoke/s, bad=0
+new parallel poll: avg 1631.3 us, max 5473.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.78 ms, 8895 invoke/s, bad=0
 
--- ENet loopback, legacy prototype (no budget)
-legacy sequential poll: avg 40.2 us, max 329.0 us, n=601 (budget off)
-sequential x100: 2076.76 ms, 20767.6 us/invoke, 48 invoke/s, bad=0
-legacy parallel poll: avg 25.1 us, max 2814.0 us, n=1027 (budget off)
-parallel x256: 3539.48 ms, 72 invoke/s, bad=0
+-- ENet loopback, legacy prototype (1 event/poll, no drain)
+legacy sequential poll: avg 45.2 us, max 195.0 us, n=601 (budget off)
+sequential x100: 2076.77 ms, 20767.7 us/invoke, 48 invoke/s, bad=0
+legacy parallel poll: avg 24.5 us, max 2067.0 us, n=1027 (budget off)
+parallel x256: 3539.54 ms, 72 invoke/s, bad=0
+
+-- ENet loopback, legacy prototype (drained, budget 2.0 ms)
+legacy sequential poll: avg 79.4 us, max 179.0 us, n=203 (budget 2.0 ms)
+sequential x100: 703.82 ms, 7038.2 us/invoke, 142 invoke/s, bad=0
+legacy parallel poll: avg 888.4 us, max 2048.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.04 ms, 9130 invoke/s, bad=0
+
+-- ENet loopback, legacy prototype (drained, no budget)
+legacy sequential poll: avg 80.5 us, max 190.0 us, n=203 (budget off)
+sequential x100: 703.82 ms, 7038.2 us/invoke, 142 invoke/s, bad=0
+legacy parallel poll: avg 2620.7 us, max 2805.0 us, n=3 (budget off)
+parallel x256: 11.78 ms, 21730 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -167,18 +183,26 @@ process and will differ on a real network.
   instead of one. Serialization time is unchanged. RESULT/ERROR are unchanged.
 - **ENet / poll budget**: the budget lives only in `Client.poll()`/`Server.poll()`;
   transports expose `poll_once()` and never see time. With 256 parallel invokes,
-  the default 2 ms budget produced a **max poll of 2.618 ms** (best-effort: one
-  event/batch can overshoot) and 9.0k invoke/s; without a budget the same run hit
-  **3.293 ms** and 19.7k invoke/s. The legacy prototype reached ~2.8 ms max but
-  only 72 invoke/s and needed 1027 polls for the same 256 invokes. A single
-  synchronous handler cannot be preempted, so the cap is between `poll_once()`
-  calls, not a hard real-time bound. Synchronous loopback stayed at 144 invoke/s.
+  the default 2 ms budget produced a **max poll of 2.691 ms** (best-effort: one
+  event/batch can overshoot) and 8.9k invoke/s; without a budget the same run hit
+  **3.263 ms** and 19.9k invoke/s.
+
+  The prototype's 72 invoke/s was a drain-policy artifact, not an API cost: its
+  transport calls `ENetConnection.service()` once per `poll()`, so a 256-invoke
+  batch needs ~513 frames. Driving the same prototype code with Courier's loop
+  (`poll()` until no packet or 2 ms) reaches **9.1k invoke/s** with a max poll of
+  2.048 ms, and **21.7k invoke/s** with no budget — within a few percent of
+  Courier. The remaining difference is Courier's extra validation and
+  bookkeeping. Sequential is frame-bound for both (144 vs 142 invoke/s): one
+  frame per round-trip instead of three. A single synchronous handler cannot be
+  preempted, so the cap is between `poll_once()` calls, not a hard real-time
+  bound.
 - **WebSocket**: the server now uses a ready-queue of peers with pending packets
   instead of polling every peer for every packet. In the same 256-parallel test
-  it reached 7.2k invoke/s with **max poll 7.311 ms** under the 2 ms budget. That
+  it reached 8.9k invoke/s with **max poll 5.473 ms** under the 2 ms budget. That
   overshoot comes from a single `WebSocketPeer.poll()` ingesting a burst; the RPC
   loop cannot preempt inside Godot's peer poll. Sequential stayed at 145 invoke/s
-  with max poll 142 µs. The WS suite also covers multiple clients, broadcast,
+  with max poll 159 µs. The WS suite also covers multiple clients, broadcast,
   disconnect, a 64-invoke burst, connection failure and `wss://` with a
   self-signed certificate.
 - **Shutdown**: WebSocket close is graceful. `close()` sends close frames and

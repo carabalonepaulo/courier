@@ -214,6 +214,25 @@ func timed_poll(peer) -> void:
 	_poll_count += 1
 
 
+## Drives a peer that only drains one event per poll() the way Courier does:
+## keep polling until no packet was handled or the budget is spent.
+## [param work] is a counter incremented by the transport's packet_received.
+func timed_budget_poll(peer, work: Array, budget_ms: float) -> void:
+	var started := Time.get_ticks_usec()
+	var limit_us := int(budget_ms * 1000.0)
+	while true:
+		var before: int = work[0]
+		peer.poll(0.0)
+		if work[0] == before:
+			break
+		if limit_us > 0 and Time.get_ticks_usec() - started >= limit_us:
+			break
+	var elapsed := Time.get_ticks_usec() - started
+	_poll_max_us = maxi(_poll_max_us, elapsed)
+	_poll_total_us += elapsed
+	_poll_count += 1
+
+
 func log_poll_stats(label: String, budget_ms: float) -> void:
 	var avg := 0.0
 	if _poll_count > 0:
@@ -997,6 +1016,16 @@ func _parallel_new(client, index: int, remaining: Array, bad: Array) -> void:
 
 
 func _bench_enet_legacy() -> void:
+	# Same prototype code, three polling disciplines:
+	# - native: one ENet event per poll, one poll per frame;
+	# - drained with Courier's budget: poll until idle or 2 ms;
+	# - drained without budget: poll until idle.
+	await _bench_legacy_variant("legacy, 1 event/poll", false, 0.0)
+	await _bench_legacy_variant("legacy, drained budget 2.0 ms", true, POLL_BUDGET_MS)
+	await _bench_legacy_variant("legacy, drained no budget", true, 0.0)
+
+
+func _bench_legacy_variant(label: String, drain: bool, budget_ms: float) -> void:
 	if not FileAccess.file_exists(LEGACY_PATH):
 		tlog("-- ENet loopback, legacy prototype: fixture missing")
 		return
@@ -1006,7 +1035,7 @@ func _bench_enet_legacy() -> void:
 		fail("could not load legacy fixture")
 		return
 
-	tlog("-- ENet loopback, legacy prototype")
+	tlog("-- ENet loopback, %s" % label)
 	var port := next_port()
 	var legacy_server = Legacy.Server.new("127.0.0.1", port, 2, Legacy.EnetTransportServer.new())
 	var funcs: Array[Callable] = [Callable(self, "bench_echo_int")]
@@ -1018,8 +1047,17 @@ func _bench_enet_legacy() -> void:
 	var legacy_client = Legacy.Client.new("127.0.0.1", port, Legacy.EnetTransportClient.new())
 	legacy_client.start()
 
-	pump(timed_poll.bind(legacy_server))
-	pump(timed_poll.bind(legacy_client))
+	var work := [0]
+	if drain:
+		# The prototype has no "is there work?" flag, so count packets on the
+		# transports it already exposes and poll until idle.
+		legacy_client._transport.packet_received.connect(func(_buf): work[0] += 1)
+		legacy_server._transport.packet_received.connect(func(_id, _buf): work[0] += 1)
+		pump(timed_budget_poll.bind(legacy_server, work, budget_ms))
+		pump(timed_budget_poll.bind(legacy_client, work, budget_ms))
+	else:
+		pump(timed_poll.bind(legacy_server))
+		pump(timed_poll.bind(legacy_client))
 
 	var connected := [false]
 	legacy_client.connected.connect(func(): connected[0] = true)
@@ -1037,7 +1075,7 @@ func _bench_enet_legacy() -> void:
 		if result != i:
 			bad += 1
 	var elapsed := Time.get_ticks_usec() - started
-	log_poll_stats("legacy sequential", 0.0)
+	log_poll_stats("legacy sequential", budget_ms)
 	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
 		SEQUENTIAL_INVOKES,
 		float(elapsed) / 1000.0,
@@ -1056,7 +1094,7 @@ func _bench_enet_legacy() -> void:
 		_parallel_legacy(legacy_client, i, remaining, bad_parallel)
 	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
 	elapsed = Time.get_ticks_usec() - started
-	log_poll_stats("legacy parallel", 0.0)
+	log_poll_stats("legacy parallel", budget_ms)
 	if all_done:
 		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
 			PARALLEL_INVOKES,
