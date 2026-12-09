@@ -316,9 +316,7 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 				return
 
 			state.pending_incoming += 1
-			_dispatch_request(action, packet, client_id, func() -> void:
-				state.pending_incoming -= 1
-			)
+			_dispatch_request(action, packet, client_id, state)
 
 		Protocol.RESULT:
 			if packet.size() != 3 or not Protocol.is_int(packet[1]):

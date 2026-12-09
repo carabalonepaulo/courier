@@ -59,11 +59,15 @@ func _path_ids(fn_path: StringName) -> Array:
 	return ids
 
 
+## [param request_owner] is optional. When set, it must expose
+## [code]pending_incoming[/code]; the counter is decremented when an INVOKE
+## finishes (success or validation error). This avoids allocating a Callable per
+## incoming call.
 func _dispatch_request(
 	action: int,
 	packet: Array,
 	peer_id: int,
-	on_finished: Callable = Callable()
+	request_owner = null
 ) -> void:
 	var ns_id: int = packet[1]
 	var fn_id: int = packet[2]
@@ -76,7 +80,8 @@ func _dispatch_request(
 		var message := "unknown function (ns=%d fn=%d)" % [ns_id, fn_id]
 		if action == Protocol.INVOKE:
 			_send_error(peer_id, task_id, Protocol.ErrorCode.UNKNOWN_FUNCTION, message)
-			_finish(on_finished)
+			if request_owner != null:
+				request_owner.pending_incoming -= 1
 		else:
 			_report(Protocol.ErrorCode.UNKNOWN_FUNCTION, message)
 		return
@@ -85,7 +90,8 @@ func _dispatch_request(
 		var message := "invalid arguments for %s (got %d)" % [info.path, args.size()]
 		if action == Protocol.INVOKE:
 			_send_error(peer_id, task_id, Protocol.ErrorCode.INVALID_ARGUMENTS, message)
-			_finish(on_finished)
+			if request_owner != null:
+				request_owner.pending_incoming -= 1
 		else:
 			_report(Protocol.ErrorCode.INVALID_ARGUMENTS, message)
 		return
@@ -107,12 +113,8 @@ func _dispatch_request(
 			Protocol.ErrorCode.INTERNAL,
 			"failed to serialize result for %s" % info.path
 		)
-	_finish(on_finished)
-
-
-func _finish(on_finished: Callable) -> void:
-	if on_finished.is_valid():
-		on_finished.call()
+	if request_owner != null:
+		request_owner.pending_incoming -= 1
 
 
 func _send_error(peer_id: int, task_id: int, code: int, message: String) -> void:

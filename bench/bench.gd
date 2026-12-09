@@ -65,6 +65,10 @@ class FlatStaticLookup:
 		return (ns_id << 32) | (fn_id & 0xFFFFFFFF)
 
 
+class BenchState:
+	var pending_incoming := 0
+
+
 func _initialize() -> void:
 	log_file = FileAccess.open("res://bench/last_run.log", FileAccess.WRITE)
 	_run.call_deferred()
@@ -85,6 +89,7 @@ func _run() -> void:
 	_bench_lookup()
 	_bench_validate()
 	_bench_tasks()
+	_bench_invoke_callback()
 	_bench_expiry()
 	_bench_serialization()
 
@@ -399,6 +404,49 @@ func _bench_tasks() -> void:
 	tlog("-- release with a full free list (768 tasks)")
 	measure("before: free.has(task) scan", 2000, mb_task_release_has)
 	measure("after: pooled flag", 20000, mb_task_release_flag)
+
+
+func _bench_finish(callback: Callable) -> void:
+	if callback.is_valid():
+		callback.call()
+
+
+func mb_invoke_lambda_finish(n: int) -> int:
+	var state := BenchState.new()
+	var acc := 0
+	for i in n:
+		var callback := func() -> void:
+			state.pending_incoming -= 1
+		_bench_finish(callback)
+		acc += 1
+	return acc
+
+
+func mb_invoke_stored_finish(n: int) -> int:
+	var state := BenchState.new()
+	var callback := func() -> void:
+		state.pending_incoming -= 1
+	var acc := 0
+	for i in n:
+		_bench_finish(callback)
+		acc += 1
+	return acc
+
+
+func mb_invoke_direct(n: int) -> int:
+	var state := BenchState.new()
+	var owner = state
+	for i in n:
+		if owner != null:
+			owner.pending_incoming -= 1
+	return n
+
+
+func _bench_invoke_callback() -> void:
+	tlog("-- incoming INVOKE completion")
+	measure("before: lambda + _finish()", 200000, mb_invoke_lambda_finish)
+	measure("alternative: stored Callable", 200000, mb_invoke_stored_finish)
+	measure("after: direct field + null check", 200000, mb_invoke_direct)
 
 
 func mb_expire_scan(n: int) -> int:
