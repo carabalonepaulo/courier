@@ -33,11 +33,17 @@ func connect_to_server(host: String, port: int) -> void:
 		_notify_closed()
 
 
-func poll(_dt: float) -> void:
+func poll(dt: float) -> void:
+	poll_budgeted(dt, 0)
+
+
+func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 	if _enet_host == null:
 		return
 
 	for i in MAX_EVENTS_PER_POLL:
+		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+			return
 		var ev := _enet_host.service(0)
 		if ev[0] == ENetConnection.EventType.EVENT_NONE:
 			break

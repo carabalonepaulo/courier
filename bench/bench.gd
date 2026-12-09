@@ -14,13 +14,17 @@ const TaskPool = preload("res://addons/courier/core/task_pool.gd")
 
 const LEGACY_PATH := "res://bench/legacy_rpc_tmp.gd"
 const SEQUENTIAL_INVOKES := 100
-const PARALLEL_INVOKES := 128
+const PARALLEL_INVOKES := 256
+const POLL_BUDGET_MS := 2.0
 
 var pumps: Array[Callable] = []
 var log_file: FileAccess
 var sink := 0
 var failures := 0
 var port_counter := 19300
+var _poll_max_us := 0
+var _poll_total_us := 0
+var _poll_count := 0
 
 var _bench_server
 var _flat: Dictionary = {}
@@ -111,7 +115,8 @@ func _run() -> void:
 	_bench_serialization()
 
 	tlog("")
-	await _bench_enet_new()
+	await _bench_enet_new(POLL_BUDGET_MS)
+	await _bench_enet_new(0.0)
 	await _bench_enet_legacy()
 
 	tlog("")
@@ -176,6 +181,35 @@ func wait_frames(count: int) -> void:
 func next_port() -> int:
 	port_counter += 1
 	return port_counter
+
+
+func reset_poll_stats() -> void:
+	_poll_max_us = 0
+	_poll_total_us = 0
+	_poll_count = 0
+
+
+func timed_poll(peer) -> void:
+	var started := Time.get_ticks_usec()
+	peer.poll(0.0)
+	var elapsed := Time.get_ticks_usec() - started
+	_poll_max_us = maxi(_poll_max_us, elapsed)
+	_poll_total_us += elapsed
+	_poll_count += 1
+
+
+func log_poll_stats(label: String, budget_ms: float) -> void:
+	var avg := 0.0
+	if _poll_count > 0:
+		avg = float(_poll_total_us) / float(_poll_count)
+	var budget := "off" if budget_ms <= 0.0 else "%.1f ms" % budget_ms
+	tlog("%s poll: avg %.1f us, max %.1f us, n=%d (budget %s)" % [
+		label,
+		avg,
+		float(_poll_max_us),
+		_poll_count,
+		budget,
+	])
 
 
 func bench_echo_int(value: int) -> int:
@@ -842,14 +876,17 @@ func _bench_serialization() -> void:
 # ---------------------------------------------------------------------------
 
 
-func _bench_enet_new() -> void:
-	tlog("-- ENet loopback, Courier v1")
+func _bench_enet_new(budget_ms := POLL_BUDGET_MS) -> void:
+	var budget_label := "off" if budget_ms <= 0.0 else "%.1f ms" % budget_ms
+	tlog("-- ENet loopback, Courier v1 (budget %s)" % budget_label)
 
 	var port := next_port()
 	var server_options := Courier.ServerOptions.new()
 	server_options.host = "127.0.0.1"
 	server_options.port = port
 	server_options.max_clients = 2
+	server_options.max_pending_incoming = 1024
+	server_options.poll_budget_ms = budget_ms
 
 	var server := Courier.Server.new(Courier.EnetTransportServer.new(), server_options)
 	server.register(&"bench", [Callable(self, "bench_echo_int")])
@@ -861,11 +898,13 @@ func _bench_enet_new() -> void:
 	var client_options := Courier.ClientOptions.new()
 	client_options.host = "127.0.0.1"
 	client_options.port = port
+	client_options.max_pending_invokes = 1024
+	client_options.poll_budget_ms = budget_ms
 	var client := Courier.Client.new(Courier.EnetTransportClient.new(), client_options)
 	client.error.connect(func(code, message): fail("new client: %s %s" % [code, message]))
 
-	pump(server.poll.bind(0.0))
-	pump(client.poll.bind(0.0))
+	pump(timed_poll.bind(server))
+	pump(timed_poll.bind(client))
 
 	var connected := [false]
 	client.connected.connect(func(): connected[0] = true)
@@ -880,6 +919,7 @@ func _bench_enet_new() -> void:
 		await wait_frames(2)
 		return
 
+	reset_poll_stats()
 	var started := Time.get_ticks_usec()
 	var bad := 0
 	for i in SEQUENTIAL_INVOKES:
@@ -887,6 +927,7 @@ func _bench_enet_new() -> void:
 		if result != i:
 			bad += 1
 	var elapsed := Time.get_ticks_usec() - started
+	log_poll_stats("new sequential", budget_ms)
 	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
 		SEQUENTIAL_INVOKES,
 		float(elapsed) / 1000.0,
@@ -899,11 +940,13 @@ func _bench_enet_new() -> void:
 
 	var remaining := [PARALLEL_INVOKES]
 	var bad_parallel := [0]
+	reset_poll_stats()
 	started = Time.get_ticks_usec()
 	for i in PARALLEL_INVOKES:
 		_parallel_new(client, i, remaining, bad_parallel)
 	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
 	elapsed = Time.get_ticks_usec() - started
+	log_poll_stats("new parallel", budget_ms)
 	if all_done:
 		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
 			PARALLEL_INVOKES,
@@ -954,8 +997,8 @@ func _bench_enet_legacy() -> void:
 	var legacy_client = Legacy.Client.new("127.0.0.1", port, Legacy.EnetTransportClient.new())
 	legacy_client.start()
 
-	pump(legacy_server.poll.bind(0.0))
-	pump(legacy_client.poll.bind(0.0))
+	pump(timed_poll.bind(legacy_server))
+	pump(timed_poll.bind(legacy_client))
 
 	var connected := [false]
 	legacy_client.connected.connect(func(): connected[0] = true)
@@ -965,6 +1008,7 @@ func _bench_enet_legacy() -> void:
 		_legacy_cleanup(legacy_server, legacy_client)
 		return
 
+	reset_poll_stats()
 	var started := Time.get_ticks_usec()
 	var bad := 0
 	for i in SEQUENTIAL_INVOKES:
@@ -972,6 +1016,7 @@ func _bench_enet_legacy() -> void:
 		if result != i:
 			bad += 1
 	var elapsed := Time.get_ticks_usec() - started
+	log_poll_stats("legacy sequential", 0.0)
 	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
 		SEQUENTIAL_INVOKES,
 		float(elapsed) / 1000.0,
@@ -984,11 +1029,13 @@ func _bench_enet_legacy() -> void:
 
 	var remaining := [PARALLEL_INVOKES]
 	var bad_parallel := [0]
+	reset_poll_stats()
 	started = Time.get_ticks_usec()
 	for i in PARALLEL_INVOKES:
 		_parallel_legacy(legacy_client, i, remaining, bad_parallel)
 	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
 	elapsed = Time.get_ticks_usec() - started
+	log_poll_stats("legacy parallel", 0.0)
 	if all_done:
 		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
 			PARALLEL_INVOKES,

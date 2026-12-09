@@ -81,6 +81,7 @@ Configuration is passed as an options object with defaults in
 | `port` | `9000` | Port passed to the transport. |
 | `max_pending_invokes` | `256` | Max concurrent outgoing `invoke`s; `0` = unlimited. |
 | `handshake_timeout_ms` | `5000` | Abort when the server does not answer the handshake; `0` disables. |
+| `poll_budget_ms` | `2.0` | Max time spent processing packets per `poll()`; `0` disables. |
 | `max_packet_size` | `8388608` | Reject larger packets before decoding. |
 
 `Courier.ServerOptions`:
@@ -93,6 +94,7 @@ Configuration is passed as an options object with defaults in
 | `max_pending_outgoing` | `256` | Max concurrent `server.invoke(...)` per client; `0` = unlimited. |
 | `max_pending_incoming` | `256` | Max concurrent client `invoke`s per client; `0` = unlimited. |
 | `handshake_timeout_ms` | `5000` | Kick clients that skip the handshake; `0` disables. |
+| `poll_budget_ms` | `2.0` | Max time spent processing packets per `poll()`; `0` disables. |
 | `max_packet_size` | `8388608` | Reject packets larger than this before decoding. |
 
 All defaults are exposed as `Courier.Defaults` (for example
@@ -117,6 +119,9 @@ client.is_ready() # true after the handshake
   timeout, or disconnect.
 - `register(namespace, callables)` / `register_path(path, callable)` /
   `unregister(...)`.
+- `poll(delta)` spends at most `options.poll_budget_ms` on packet processing.
+  Remaining packets are deferred to the next poll; a single handler is not
+  preempted.
 - Signals: `connected`, `disconnected`, `error(code, message)`.
 
 ### Server
@@ -138,6 +143,9 @@ var value = await server.invoke(client_id, &"game.ping", [], 2000)
 - `invoke(client_id, path, args, timeout_ms)` calls one client and awaits its
   result.
 - `clients()` returns ids that completed the handshake.
+- `poll(delta)` spends at most `options.poll_budget_ms` on packet processing.
+  Remaining packets and per-client housekeeping are deferred; a single handler is
+  not preempted.
 - `sender_id()` returns the client id while a handler is running **synchronously**.
 - Signals: `client_connected(id)`, `client_disconnected(id)`, `error(code, message)`.
 
@@ -237,7 +245,16 @@ class MyClientTransport extends Courier.TransportClient:
 	func poll(dt: float) -> void: ...
 	func send(buf: PackedByteArray) -> void: ...
 	func close() -> void: ...
+
+	# Optional: honor the poll budget. deadline_us is an absolute
+	# Time.get_ticks_usec() value, or 0 for no limit.
+	func poll_budgeted(dt: float, deadline_us: int) -> void:
+		poll(dt)
 ```
+
+The base `poll_budgeted` falls back to `poll(dt)`, so existing custom transports
+keep working without a budget. Override it to stop between frames/events when the
+deadline is reached.
 
 Client transports emit `connected`, `disconnected`, `packet_received(PackedByteArray)`,
 `error`, and `closed`. Server transports emit `client_connected(id)`,
@@ -296,6 +313,8 @@ value as hostile.
 - One transport per client/server. Compose multiple peers yourself if needed.
 - `exec` is one-way; use `invoke` when you need a result.
 - No automatic reconnect; call `start()` again after a disconnect.
+- The poll budget is best-effort: it is checked between packets/events. A single
+  synchronous handler can exceed it because GDScript cannot preempt it.
 - `sender_id()` is only reliable before the first `await` in a handler.
 - No object/resource serialization; send data, not nodes.
 - No authentication or encryption built in.

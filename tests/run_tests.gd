@@ -47,6 +47,7 @@ func _run() -> void:
 	tlog("engine: %s" % Engine.get_version_info().string)
 
 	await test_registry()
+	await test_poll_budget()
 	await test_task_pool()
 	await test_enet_basic()
 	await test_limits()
@@ -322,6 +323,59 @@ func test_registry() -> void:
 	check(ids.size() == 2, "split_path returns two ids")
 	check(Protocol.split_path(&"nodot").is_empty(), "split_path rejects malformed paths")
 	check(Protocol.error_name(Protocol.ErrorCode.TIMEOUT) == "timeout", "error_name works")
+
+
+class ProbeClientTransport extends Courier.TransportClient:
+	var deadline_us := -1
+
+	func poll_budgeted(_dt: float, deadline := 0) -> void:
+		deadline_us = deadline
+
+
+class ProbeServerTransport extends Courier.TransportServer:
+	var deadline_us := -1
+
+	func poll_budgeted(_dt: float, deadline := 0) -> void:
+		deadline_us = deadline
+
+
+# ---------------------------------------------------------------------------
+# Poll budget plumbing
+# ---------------------------------------------------------------------------
+
+
+func test_poll_budget() -> void:
+	test_start("poll budget")
+
+	var client_probe := ProbeClientTransport.new()
+	var client_options := Courier.ClientOptions.new()
+	client_options.poll_budget_ms = 1.5
+	var client := Courier.Client.new(client_probe, client_options)
+
+	var before := Time.get_ticks_usec()
+	client.poll(0.0)
+	check(client_probe.deadline_us > before, "client passes an absolute deadline")
+	check(
+		client_probe.deadline_us <= Time.get_ticks_usec() + 2000,
+		"client deadline is close to the requested budget"
+	)
+
+	client_options.poll_budget_ms = 0.0
+	client.poll(0.0)
+	check_eq(client_probe.deadline_us, 0, "client budget 0 disables the deadline")
+
+	var server_probe := ProbeServerTransport.new()
+	var server_options := Courier.ServerOptions.new()
+	server_options.poll_budget_ms = 1.0
+	var server := Courier.Server.new(server_probe, server_options)
+
+	before = Time.get_ticks_usec()
+	server.poll(0.0)
+	check(server_probe.deadline_us > before, "server passes an absolute deadline")
+
+	server_options.poll_budget_ms = 0.0
+	server.poll(0.0)
+	check_eq(server_probe.deadline_us, 0, "server budget 0 disables the deadline")
 
 
 # ---------------------------------------------------------------------------

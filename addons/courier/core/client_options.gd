@@ -15,5 +15,8 @@ var max_pending_invokes := Defaults.MAX_PENDING
 ## Abort the connection when the server does not complete the handshake in time.
 ## 0 disables the timeout.
 var handshake_timeout_ms := Defaults.HANDSHAKE_TIMEOUT_MS
+## Maximum time spent processing packets per poll. 0 disables the budget.
+## A single handler is not preempted; remaining packets are deferred.
+var poll_budget_ms := Defaults.POLL_BUDGET_MS
 ## Reject packets larger than this before decoding them.
 var max_packet_size := Defaults.MAX_PACKET_SIZE

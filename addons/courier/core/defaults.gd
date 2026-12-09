@@ -12,4 +12,5 @@ const PORT := 9000
 const MAX_CLIENTS := 8
 const MAX_PENDING := 256
 const HANDSHAKE_TIMEOUT_MS := 5000
+const POLL_BUDGET_MS := 2.0
 const MAX_PACKET_SIZE := Protocol.MAX_PACKET_SIZE

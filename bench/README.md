@@ -35,7 +35,9 @@ not shipped in the bundle.
   every task vs Courier's earliest-deadline skip.
 - **Packet serialization**: `var_to_bytes` and payload size for the same EXEC.
 - **ENet loopback**: sequential and parallel echo throughput for both
-  implementations.
+  implementations, plus the **max poll duration** observed per variant. Courier
+  runs with the default `poll_budget_ms = 2.0`; the legacy prototype has no
+  budget.
 
 ## Sample result
 
@@ -102,13 +104,23 @@ v1: next_deadline check (inline)  1000000 ops     56.08 ms    56.08 ns/op
 -- packet serialization (EXEC, 3 args)
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
--- ENet loopback, Courier v1
+-- ENet loopback, Courier v1 (poll budget 2.0 ms)
+new sequential poll: avg 75.5 us, max 214.0 us, n=201 (budget 2.0 ms)
 sequential x100: 696.83 ms, 6968.3 us/invoke, 144 invoke/s, bad=0
-parallel x128: 9.58 ms, 13360 invoke/s, bad=0
+new parallel poll: avg 959.6 us, max 2558.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.05 ms, 9128 invoke/s, bad=0
 
--- ENet loopback, legacy prototype
-sequential x100: 2076.72 ms, 20767.2 us/invoke, 48 invoke/s, bad=0
-parallel x128: 1773.20 ms, 72 invoke/s, bad=0
+-- ENet loopback, Courier v1 (budget off)
+new sequential poll: avg 72.3 us, max 109.0 us, n=201 (budget off)
+sequential x100: 696.88 ms, 6968.8 us/invoke, 143 invoke/s, bad=0
+new parallel poll: avg 1645.6 us, max 2836.0 us, n=5 (budget off)
+parallel x256: 16.21 ms, 15792 invoke/s, bad=0
+
+-- ENet loopback, legacy prototype (no budget)
+legacy sequential poll: avg 29.7 us, max 99.0 us, n=601 (budget off)
+sequential x100: 2076.75 ms, 20767.5 us/invoke, 48 invoke/s, bad=0
+legacy parallel poll: avg 21.8 us, max 2106.0 us, n=1027 (budget off)
+parallel x256: 3539.54 ms, 72 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -148,6 +160,12 @@ process and will differ on a real network.
   full scan before the `_next_deadline` optimization was ~46 µs.
 - **Wire size**: EXEC/INVOKE grew by 8 bytes because they carry two Variant ints
   instead of one. Serialization time is unchanged. RESULT/ERROR are unchanged.
-- **ENet**: drains up to 256 events per `poll()` instead of one. Loopback went
-  from 48 to 144 invoke/s sequential and from 72 to ~13.3k invoke/s with 128
-  parallel invokes. Parallel numbers vary noticeably between runs.
+- **ENet / poll budget**: with 256 parallel invokes, the default 2 ms budget
+  produced a **max poll of 2.558 ms** (best-effort: one event/batch can overshoot)
+  and 9.1k invoke/s; without a budget the same run hit **2.836 ms** and 15.8k
+  invoke/s. The budget reduces per-tick exposure at the cost of batching less
+  work. The legacy prototype reached 2.1 ms max but only 72 invoke/s and needed
+  1027 polls for the same 256 invokes. A single synchronous handler cannot be
+  preempted, so the cap is between events/packets, not a hard real-time bound.
+  Loopback sequential went from 48 to 144 invoke/s. Parallel numbers vary
+  noticeably between runs.

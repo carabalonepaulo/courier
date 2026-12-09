@@ -64,13 +64,20 @@ func open(host: String, port: int, max_clients: int) -> Error:
 	return OK
 
 
-func poll(_dt: float) -> void:
+func poll(dt: float) -> void:
+	poll_budgeted(dt, 0)
+
+
+func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 	if _server == null:
 		return
 
-	_try_accept()
+	_try_accept(deadline_us)
 
 	for peer_id in _tls.keys():
+		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+			return
+
 		var tls := _tls[peer_id] as StreamPeerTLS
 		if tls == null:
 			_close_peer(peer_id)
@@ -94,6 +101,9 @@ func poll(_dt: float) -> void:
 				_close_peer(peer_id)
 
 	for peer_id in _peers.keys():
+		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+			return
+
 		var peer := _peers[peer_id] as WebSocketPeer
 		if peer == null:
 			_disconnect_peer(peer_id)
@@ -107,6 +117,8 @@ func poll(_dt: float) -> void:
 					client_connected.emit(peer_id)
 
 				for i in mini(_max_packets_per_tick, peer.get_available_packet_count()):
+					if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+						return
 					packet_received.emit(peer_id, peer.get_packet())
 
 			WebSocketPeer.STATE_CLOSED:
@@ -158,8 +170,10 @@ func close() -> void:
 	_notify_closed()
 
 
-func _try_accept() -> void:
+func _try_accept(deadline_us := 0) -> void:
 	for i in MAX_ACCEPTS_PER_POLL:
+		if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+			return
 		if not _server.is_connection_available():
 			return
 

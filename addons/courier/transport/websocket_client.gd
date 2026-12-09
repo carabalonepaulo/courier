@@ -36,8 +36,14 @@ func connect_to_server(host: String, port: int) -> void:
 	_client = peer
 
 
-func poll(_dt: float) -> void:
+func poll(dt: float) -> void:
+	poll_budgeted(dt, 0)
+
+
+func poll_budgeted(_dt: float, deadline_us := 0) -> void:
 	if _client == null:
+		return
+	if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
 		return
 
 	_client.poll()
@@ -49,6 +55,8 @@ func poll(_dt: float) -> void:
 			connected.emit()
 
 		for i in mini(_max_packets_per_tick, _client.get_available_packet_count()):
+			if deadline_us > 0 and Time.get_ticks_usec() >= deadline_us:
+				return
 			packet_received.emit(_client.get_packet())
 
 	elif state == WebSocketPeer.STATE_CLOSED:

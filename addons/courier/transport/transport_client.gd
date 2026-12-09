@@ -30,6 +30,13 @@ func poll(_dt: float) -> void:
 	pass
 
 
+## Deadline-aware poll used by Courier. [param deadline_us] is an absolute
+## [method Time.get_ticks_usec] value, or 0 for no limit. Custom transports that
+## do not override this fall back to [method poll] without a budget.
+func poll_budgeted(dt: float, _deadline_us := 0) -> void:
+	poll(dt)
+
+
 func send(_buf: PackedByteArray) -> void:
 	pass
 

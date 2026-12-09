@@ -60,13 +60,22 @@ func stop() -> void:
 
 
 ## Services the transport, handshake timeouts and invoke timeouts.
+##
+## At most [member ServerOptions.poll_budget_ms] milliseconds are spent on
+## packet processing per call. Remaining packets are left for the next poll.
 func poll(dt: float = 0.0) -> void:
-	_transport.poll(dt)
+	var deadline := 0
+	if _options.poll_budget_ms > 0.0:
+		deadline = Time.get_ticks_usec() + int(_options.poll_budget_ms * 1000.0)
+
+	_transport.poll_budgeted(dt, deadline)
 	if _clients.is_empty():
 		return
 
 	var now := Time.get_ticks_msec()
 	for id in _clients.keys():
+		if deadline > 0 and Time.get_ticks_usec() >= deadline:
+			return
 		var state: ClientState = _clients[id]
 		if not state.ready:
 			if (

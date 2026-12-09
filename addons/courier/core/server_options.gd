@@ -18,5 +18,8 @@ var max_pending_outgoing := Defaults.MAX_PENDING
 var max_pending_incoming := Defaults.MAX_PENDING
 ## Kick clients that do not complete the handshake in time. 0 disables it.
 var handshake_timeout_ms := Defaults.HANDSHAKE_TIMEOUT_MS
+## Maximum time spent processing packets per poll. 0 disables the budget.
+## A single handler is not preempted; remaining packets are deferred.
+var poll_budget_ms := Defaults.POLL_BUDGET_MS
 ## Reject packets larger than this before deserializing them.
 var max_packet_size := Defaults.MAX_PACKET_SIZE
