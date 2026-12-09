@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+
+  <g id="asa">
+    <path d="M 155 110 C 195 75, 235 80, 240 100 C 215 102, 200 110, 185 118 C 205 118, 222 122, 228 134 C 202 134, 185 138, 172 144 C 188 146, 200 150, 205 160 C 180 158, 162 156, 148 152 Z" fill="#F4F6F8" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+
+    <path d="M 160 124 C 185 116, 205 116, 220 120" fill="none" stroke="#CBD5E1" stroke-width="4" stroke-linecap="round" />
+    <path d="M 156 138 C 175 134, 192 134, 205 138" fill="none" stroke="#CBD5E1" stroke-width="4" stroke-linecap="round" />
+  </g>
+
+  <g id="orelhas-e-crina">
+
+    <path d="M 96 68 L 82 28 L 114 56 Z" fill="#B87A4B" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+
+    <path d="M 105 56 C 115 36, 142 36, 152 58 L 146 76 L 106 72 Z" fill="#3B2F2F" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+
+    <path d="M 136 66 L 164 34 L 156 76 Z" fill="#D6945E" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+    <path d="M 142 64 L 158 44 L 152 68 Z" fill="#8C532B" />
+  </g>
+
+  <g id="cabeca">
+    <path d="M 88 80 C 95 58, 148 58, 162 86 C 174 112, 172 155, 162 195 L 104 195 C 102 172, 98 158, 86 146 Z" fill="#D6945E" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+
+    <path d="M 104 152 C 122 154, 138 148, 148 136 L 146 192 L 106 192 Z" fill="#BA7B49" />
+  </g>
+
+  <g id="focinho">
+    <path d="M 96 102 C 66 106, 44 122, 46 144 C 48 164, 74 170, 102 162 C 116 158, 122 142, 118 122 C 114 108, 106 100, 96 102 Z" fill="#F8FAFC" stroke="#181C20" stroke-width="5" stroke-linejoin="round" />
+
+    <path d="M 52 148 C 66 158, 88 158, 106 150" fill="none" stroke="#CBD5E1" stroke-width="4" stroke-linecap="round" />
+
+    <ellipse cx="64" cy="130" rx="5" ry="7" transform="rotate(-20 64 130)" fill="#475569" />
+  </g>
+
+  <g id="redea">
+
+    <path d="M 88 103 C 102 118, 106 140, 98 162" fill="none" stroke="#9A3412" stroke-width="8" stroke-linecap="round" />
+    <path d="M 88 103 C 102 118, 106 140, 98 162" fill="none" stroke="#181C20" stroke-width="2" stroke-dasharray="100" stroke-opacity="0.4" />
+
+    <path d="M 101 134 L 154 126" fill="none" stroke="#9A3412" stroke-width="7" stroke-linecap="round" />
+
+    <circle cx="101" cy="134" r="6" fill="#94A3B8" stroke="#181C20" stroke-width="3" />
+  </g>
+
+  <g id="oculos">
+
+    <path d="M 134 96 L 166 98" stroke="#5C2D16" stroke-width="8" stroke-linecap="round" />
+
+    <ellipse cx="86" cy="84" rx="14" ry="18" transform="rotate(-12 86 84)" fill="#78350F" stroke="#181C20" stroke-width="4" />
+    <ellipse cx="83" cy="84" rx="10" ry="14" transform="rotate(-12 83 84)" fill="#FBBF24" stroke="#181C20" stroke-width="3" />
+
+    <path d="M 96 84 L 106 88" stroke="#5C2D16" stroke-width="6" stroke-linecap="round" />
+
+    <circle cx="118" cy="94" r="22" fill="#78350F" stroke="#181C20" stroke-width="5" />
+    <circle cx="115" cy="94" r="16" fill="#F59E0B" stroke="#181C20" stroke-width="3" />
+
+    <path d="M 107 86 A 10 10 0 0 1 121 84" fill="none" stroke="#FEF3C7" stroke-width="3.5" stroke-linecap="round" />
+  </g>
+</svg>
