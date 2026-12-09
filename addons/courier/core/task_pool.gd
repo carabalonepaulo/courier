@@ -43,12 +43,12 @@ func acquire(path: String, deadline := 0) -> Task:
 ## Returns the task object to the free list. Normally called by the coroutine
 ## awaiting [signal Task.done] after it resumes.
 func release(task: Task) -> void:
-	if task == null:
+	if task == null or task.pooled:
 		return
 
+	task.pooled = true
 	_active.erase(task.id)
-	if not _free.has(task):
-		_free.push_back(task)
+	_free.push_back(task)
 
 
 ## Completes a pending task exactly once.

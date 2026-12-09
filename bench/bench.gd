@@ -361,10 +361,44 @@ func mb_task_new(n: int) -> int:
 	return pool.size()
 
 
+func mb_task_release_has(n: int) -> int:
+	var pool := TaskPool.new()
+	var tasks: Array = []
+	for i in 768:
+		tasks.append(pool.acquire("bench"))
+	for task in tasks:
+		pool.release(task)
+
+	# Emulates the previous release: _free.has(task) scans the whole free list.
+	for i in n:
+		var task = pool.acquire("bench")
+		pool._active.erase(task.id)
+		if not pool._free.has(task):
+			pool._free.push_back(task)
+	return pool.size()
+
+
+func mb_task_release_flag(n: int) -> int:
+	var pool := TaskPool.new()
+	var tasks: Array = []
+	for i in 768:
+		tasks.append(pool.acquire("bench"))
+	for task in tasks:
+		pool.release(task)
+
+	for i in n:
+		var task = pool.acquire("bench")
+		pool.release(task)
+	return pool.size()
+
+
 func _bench_tasks() -> void:
 	tlog("-- task acquire/release with 768 active")
 	measure("legacy: Array.find(null)", 20000, mb_task_old)
 	measure("v1: dict + free list", 200000, mb_task_new)
+	tlog("-- release with a full free list (768 tasks)")
+	measure("before: free.has(task) scan", 2000, mb_task_release_has)
+	measure("after: pooled flag", 20000, mb_task_release_flag)
 
 
 func mb_expire_scan(n: int) -> int:

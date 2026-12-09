@@ -9,6 +9,7 @@ var id := 0
 var path := ""
 var deadline := 0
 var completed := false
+var pooled := false
 var result: Variant = null
 
 
@@ -25,4 +26,5 @@ func reset() -> void:
 	path = ""
 	deadline = 0
 	completed = false
+	pooled = false
 	result = null
