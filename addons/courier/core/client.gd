@@ -75,6 +75,9 @@ func poll(dt: float = 0.0) -> void:
 		_pool.expire(now, _report)
 
 
+## True after the version handshake completed, i.e. when [signal connected] has
+## fired and calls can be sent. False while connecting, after [method stop] and
+## after a disconnect.
 func is_ready() -> bool:
 	return _ready
 

@@ -1,6 +1,10 @@
 extends "res://addons/courier/transport/transport_client.gd"
 
-## WebSocket (TCP) client transport. [param secure] selects wss://.
+## WebSocket (TCP) client transport.
+##
+## [param secure] selects wss://. [param max_packets_per_tick] caps how many
+## frames a single poll_once() may read. [param tls_client_options] overrides
+## certificate verification (custom CAs, or TLSOptions.client_unsafe() in tests).
 
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE

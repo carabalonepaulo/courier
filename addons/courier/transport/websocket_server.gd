@@ -1,8 +1,11 @@
 extends "res://addons/courier/transport/transport_server.gd"
 
-## WebSocket (TCP) server transport. Pass a certificate and private key to
-## enable TLS (wss://). It accepts plain TCP streams through TCPServer, so the
-## transport also works in headless builds.
+## WebSocket (TCP) server transport.
+##
+## [param secure] enables TLS (wss://) using [param certificate] and
+## [param private_key]. [param max_packets_per_tick] caps how many frames a
+## single poll_once() may read. It accepts TCP streams through TCPServer, so it
+## also works in headless builds.
 
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE

@@ -35,6 +35,8 @@ func _init(transport: TransportServer, options: ServerOptions = null):
 	_max_packet_size = _options.max_packet_size
 
 
+## Opens the transport and starts accepting clients. Returns an [enum Error];
+## on failure the server stays stopped.
 func start() -> Error:
 	if _running:
 		stop()
@@ -48,6 +50,7 @@ func start() -> Error:
 	return err
 
 
+## Closes the transport and fails every pending invoke.
 func stop() -> void:
 	_running = false
 	_transport.close()
@@ -86,6 +89,7 @@ func poll(dt: float = 0.0) -> void:
 			state.pool.expire(now, _report)
 
 
+## True between a successful [method start] and [method stop].
 func is_running() -> bool:
 	return _running
 
