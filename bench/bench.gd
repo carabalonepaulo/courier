@@ -300,13 +300,13 @@ func _setup_micro() -> void:
 	_lookup_fn = hot[1]
 	_lookup_key = (_lookup_ns << 32) | (_lookup_fn & 0xFFFFFFFF)
 
-	_validate_registry.register(&"bench", [Callable(self, "bench_echo")])
+	_validate_registry.register(&"bench", [bench_echo])
 	_validate_info = _validate_registry.lookup(
 		Protocol.namespace_id(&"bench"),
 		Protocol.function_id(&"bench_echo")
 	)
 
-	_validate_simple_registry.register(&"bench", [Callable(self, "bench_simple")])
+	_validate_simple_registry.register(&"bench", [bench_simple])
 	_validate_simple_info = _validate_simple_registry.lookup(
 		Protocol.namespace_id(&"bench"),
 		Protocol.function_id(&"bench_simple")
@@ -929,7 +929,7 @@ func _bench_new(
 	server_options.poll_budget_ms = budget_ms
 
 	var server := Courier.Server.new(server_transport, server_options)
-	server.register(&"bench", [Callable(self, "bench_echo_int")])
+	server.register(&"bench", [bench_echo_int])
 	server.error.connect(func(code, message): fail("new server: %s %s" % [code, message]))
 	if server.start() != OK:
 		fail("new server failed to start")
@@ -1038,7 +1038,7 @@ func _bench_legacy_variant(label: String, drain: bool, budget_ms: float) -> void
 	tlog("-- ENet loopback, %s" % label)
 	var port := next_port()
 	var legacy_server = Legacy.Server.new("127.0.0.1", port, 2, Legacy.EnetTransportServer.new())
-	var funcs: Array[Callable] = [Callable(self, "bench_echo_int")]
+	var funcs: Array[Callable] = [bench_echo_int]
 	legacy_server.register(&"bench", funcs)
 	if legacy_server.start() != OK:
 		fail("legacy server failed to start")

@@ -12,7 +12,7 @@ func _ready() -> void:
 	options.port = 9000
 
 	client = Courier.Client.new(Courier.EnetTransportClient.new(), options)
-	client.register(&"chat", [Callable(self, "on_message")])
+	client.register(&"chat", [on_message])
 
 	client.connected.connect(_on_connected)
 	client.disconnected.connect(_on_disconnected)

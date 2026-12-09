@@ -279,11 +279,11 @@ func test_registry() -> void:
 
 	var registry := Registry.new()
 	var errs := registry.register(&"t", [
-		Callable(self, "untyped_fn"),
-		Callable(self, "typed_fn"),
-		Callable(self, "float_fn"),
-		Callable(self, "default_fn"),
-		Callable(self, "no_args_fn"),
+		untyped_fn,
+		typed_fn,
+		float_fn,
+		default_fn,
+		no_args_fn,
 	])
 	check(errs.is_empty(), "register accepts a plain array of callables")
 
@@ -307,7 +307,7 @@ func test_registry() -> void:
 	check(not registry.validate(defaults, []), "required arguments are required")
 	check(not registry.validate(defaults, [1, 2, 3]), "too many arguments are rejected")
 
-	var bound := Callable(self, "bound_fn").bind("p")
+	var bound := bound_fn.bind("p")
 	check(registry.register_path(&"t.bound", bound) == "", "bound callable registers")
 	var bound_info := registry.lookup(Protocol.namespace_id(&"t"), Protocol.function_id(&"bound"))
 	check(bound_info != null, "bound callable is registered")
@@ -322,10 +322,10 @@ func test_registry() -> void:
 	check(registry.validate(lambda_info, [1, "x"]), "lambda validates count only")
 	check(not registry.validate(lambda_info, [1]), "lambda rejects wrong count")
 
-	check(registry.register_path(&"nodot", Callable(self, "no_args_fn")) != "", "invalid path is rejected")
+	check(registry.register_path(&"nodot", no_args_fn) != "", "invalid path is rejected")
 	check(registry.register(&"t", [42]).size() == 1, "non-callable entries are reported")
 
-	registry.unregister(&"t", [Callable(self, "untyped_fn")])
+	registry.unregister(&"t", [untyped_fn])
 	check(
 		registry.lookup(Protocol.namespace_id(&"t"), Protocol.function_id(&"untyped_fn")) == null,
 		"unregister removes the function"
@@ -482,17 +482,17 @@ func test_enet_basic() -> void:
 	var server := Courier.Server.new(Courier.EnetTransportServer.new(), server_options)
 	server_ref = server
 	server.register(&"t", [
-		Callable(self, "s_exec"),
-		Callable(self, "s_echo"),
-		Callable(self, "s_untyped"),
-		Callable(self, "s_typed"),
-		Callable(self, "s_default"),
-		Callable(self, "s_float"),
-		Callable(self, "s_blob"),
-		Callable(self, "s_async"),
-		Callable(self, "s_sender"),
-		Callable(self, "s_slow"),
-		Callable(self, "s_slow2"),
+		s_exec,
+		s_echo,
+		s_untyped,
+		s_typed,
+		s_default,
+		s_float,
+		s_blob,
+		s_async,
+		s_sender,
+		s_slow,
+		s_slow2,
 	])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "server starts")
@@ -503,9 +503,9 @@ func test_enet_basic() -> void:
 
 	var client := Courier.Client.new(Courier.EnetTransportClient.new(), client_options)
 	client.register(&"t", [
-		Callable(self, "c_echo"),
-		Callable(self, "c_set_event_a"),
-		Callable(self, "c_slow"),
+		c_echo,
+		c_set_event_a,
+		c_slow,
 	])
 	client.error.connect(on_error)
 
@@ -599,7 +599,7 @@ func test_enet_basic() -> void:
 	client2_options.host = "127.0.0.1"
 	client2_options.port = port
 	var client2 := Courier.Client.new(Courier.EnetTransportClient.new(), client2_options)
-	client2.register(&"t", [Callable(self, "c_set_event_b")])
+	client2.register(&"t", [c_set_event_b])
 	client2.error.connect(on_error)
 	var client2_pump := client2.poll.bind(0.0)
 	pump(client2_pump)
@@ -642,8 +642,8 @@ func test_limits() -> void:
 	var server := Courier.Server.new(Courier.EnetTransportServer.new(), server_options)
 	server_ref = server
 	server.register(&"t", [
-		Callable(self, "s_slow"),
-		Callable(self, "s_untyped"),
+		s_slow,
+		s_untyped,
 	])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "limit server starts")
@@ -652,7 +652,7 @@ func test_limits() -> void:
 	client_options.host = "127.0.0.1"
 	client_options.port = port
 	var client := Courier.Client.new(Courier.EnetTransportClient.new(), client_options)
-	client.register(&"t", [Callable(self, "c_slow")])
+	client.register(&"t", [c_slow])
 	client.error.connect(on_error)
 
 	var server_pump := server.poll.bind(0.0)
@@ -882,11 +882,11 @@ func test_websocket() -> void:
 	var server := Courier.Server.new(Courier.WebSocketTransportServer.new(), server_options)
 	server_ref = server
 	server.register(&"t", [
-		Callable(self, "s_untyped"),
-		Callable(self, "s_typed"),
-		Callable(self, "s_blob"),
-		Callable(self, "s_size"),
-		Callable(self, "s_echo_int"),
+		s_untyped,
+		s_typed,
+		s_blob,
+		s_size,
+		s_echo_int,
 	])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "websocket server starts")
@@ -952,8 +952,8 @@ func test_websocket_clients() -> void:
 	var server := Courier.Server.new(Courier.WebSocketTransportServer.new(), server_options)
 	server_ref = server
 	server.register(&"t", [
-		Callable(self, "s_echo_int"),
-		Callable(self, "s_untyped"),
+		s_echo_int,
+		s_untyped,
 	])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "multi-client websocket server starts")
@@ -966,8 +966,8 @@ func test_websocket_clients() -> void:
 		options.port = port
 		var client := Courier.Client.new(Courier.WebSocketTransportClient.new(), options)
 		client.register(&"t", [
-			Callable(self, "c_echo"),
-			Callable(self, "c_ws_event"),
+			c_echo,
+			c_ws_event,
 		])
 		client.error.connect(on_error)
 		clients.append(client)
@@ -1076,7 +1076,7 @@ func test_websocket_tls() -> void:
 		server_options
 	)
 	server_ref = server
-	server.register(&"t", [Callable(self, "s_untyped")])
+	server.register(&"t", [s_untyped])
 	server.error.connect(on_error)
 	check_eq(server.start(), OK, "wss server starts")
 

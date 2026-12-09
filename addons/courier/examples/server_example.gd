@@ -13,7 +13,7 @@ func _ready() -> void:
 	options.max_clients = 16
 
 	server = Courier.Server.new(Courier.EnetTransportServer.new(), options)
-	server.register(&"chat", [Callable(self, "say"), Callable(self, "whoami")])
+	server.register(&"chat", [say, whoami])
 
 	server.client_connected.connect(_on_client_connected)
 	server.client_disconnected.connect(_on_client_disconnected)

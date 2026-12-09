@@ -14,7 +14,7 @@ options.host = "0.0.0.0"
 options.port = 9000
 
 var server := Courier.Server.new(Courier.EnetTransportServer.new(), options)
-server.register(&"game", [Callable(self, "ping")])
+server.register(&"game", [ping])
 server.start()
 
 # client
@@ -157,16 +157,16 @@ var value = await server.invoke(client_id, &"game.ping", [], 2000)
 
 ```gdscript
 server.register(&"player", [
-	Callable(self, "jump"),
-	Callable(self, "shoot"),
+	jump,
+	shoot,
 ])
 
 # Explicit path (needed for anonymous lambdas):
 server.register_path(&"math.add", func(a, b): return a + b)
 
 # Bound arguments are supported and excluded from validation:
-var greet := Callable(self, "greet").bind("hello")
-server.register_path(&"chat.greet", greet)
+var bound_greet := greet.bind("hello")
+server.register_path(&"chat.greet", bound_greet)
 
 func jump() -> void: ...
 func shoot(target: String, damage: int) -> int: ...
