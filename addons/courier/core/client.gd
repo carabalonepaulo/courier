@@ -162,10 +162,10 @@ func _flush_outbox() -> void:
 		var packet := _decode_packet(buf)
 		if (
 			not packet.is_empty()
-			and Protocol.is_int(packet[0])
+			and typeof(packet[0]) == TYPE_INT
 			and packet[0] == Protocol.INVOKE
 		):
-			if packet.size() < 5 or not Protocol.is_int(packet[4]) or _pool.get_task(packet[4]) == null:
+			if packet.size() < 5 or typeof(packet[4]) != TYPE_INT or _pool.get_task(packet[4]) == null:
 				continue
 		_transport.send(buf)
 	_outbox.clear()
@@ -237,7 +237,7 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid packet from server")
 		return
 
-	if not Protocol.is_int(packet[0]):
+	if typeof(packet[0]) != TYPE_INT:
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid packet action from server")
 		return
 
@@ -246,7 +246,7 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 		Protocol.HELLO_ACK:
 			if _ready:
 				return
-			if packet.size() != 2 or not Protocol.is_int(packet[1]):
+			if packet.size() != 2 or typeof(packet[1]) != TYPE_INT:
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed handshake reply")
 				_close_from_error("malformed handshake reply")
 				return
@@ -268,7 +268,7 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 
 		Protocol.REJECT:
 			var reason := "connection rejected by server"
-			if packet.size() >= 3 and Protocol.is_string(packet[2]):
+			if packet.size() >= 3 and typeof(packet[2]) == TYPE_STRING:
 				reason = packet[2]
 			_report(Protocol.ErrorCode.VERSION_MISMATCH, reason)
 			_close_from_error(reason)
@@ -278,9 +278,9 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 				return
 			if (
 				packet.size() != 4
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_array(packet[3])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_ARRAY
 			):
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed EXEC packet from server")
 				return
@@ -291,10 +291,10 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 				return
 			if (
 				packet.size() != 5
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_array(packet[3])
-				or not Protocol.is_int(packet[4])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_ARRAY
+				or typeof(packet[4]) != TYPE_INT
 			):
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed INVOKE packet from server")
 				return
@@ -303,7 +303,7 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 		Protocol.RESULT:
 			if (
 				packet.size() != 3
-				or not Protocol.is_int(packet[1])
+				or typeof(packet[1]) != TYPE_INT
 			):
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed RESULT packet from server")
 				return
@@ -317,9 +317,9 @@ func _on_packet(packet_buf: PackedByteArray) -> void:
 		Protocol.ERROR:
 			if (
 				packet.size() != 4
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_string(packet[3])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_STRING
 			):
 				_report(Protocol.ErrorCode.PROTOCOL, "malformed ERROR packet from server")
 				return

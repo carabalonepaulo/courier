@@ -134,7 +134,7 @@ func _decode_packet(packet_buf: PackedByteArray) -> Array:
 		return []
 
 	var decoded: Variant = bytes_to_var(packet_buf)
-	if not Protocol.is_array(decoded):
+	if typeof(decoded) != TYPE_ARRAY:
 		return []
 	return decoded as Array
 

@@ -164,7 +164,7 @@ func _send_target(target: Variant, buf: PackedByteArray) -> void:
 
 		TYPE_ARRAY:
 			for id in target:
-				if Protocol.is_int(id) and _is_ready(id):
+				if typeof(id) == TYPE_INT and _is_ready(id):
 					_transport.send_to(id, buf)
 
 		TYPE_CALLABLE:
@@ -275,7 +275,7 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 		_kick(client_id, "invalid packet")
 		return
 
-	if not Protocol.is_int(packet[0]):
+	if typeof(packet[0]) != TYPE_INT:
 		_kick(client_id, "invalid packet action")
 		return
 
@@ -292,9 +292,9 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 		Protocol.EXEC:
 			if (
 				packet.size() != 4
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_array(packet[3])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_ARRAY
 			):
 				_kick(client_id, "malformed EXEC packet")
 				return
@@ -303,10 +303,10 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 		Protocol.INVOKE:
 			if (
 				packet.size() != 5
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_array(packet[3])
-				or not Protocol.is_int(packet[4])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_ARRAY
+				or typeof(packet[4]) != TYPE_INT
 			):
 				_kick(client_id, "malformed INVOKE packet")
 				return
@@ -327,7 +327,7 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 			_dispatch_request(action, packet, client_id, state)
 
 		Protocol.RESULT:
-			if packet.size() != 3 or not Protocol.is_int(packet[1]):
+			if packet.size() != 3 or typeof(packet[1]) != TYPE_INT:
 				_kick(client_id, "malformed RESULT packet")
 				return
 
@@ -340,9 +340,9 @@ func _on_packet(client_id: int, packet_buf: PackedByteArray) -> void:
 		Protocol.ERROR:
 			if (
 				packet.size() != 4
-				or not Protocol.is_int(packet[1])
-				or not Protocol.is_int(packet[2])
-				or not Protocol.is_string(packet[3])
+				or typeof(packet[1]) != TYPE_INT
+				or typeof(packet[2]) != TYPE_INT
+				or typeof(packet[3]) != TYPE_STRING
 			):
 				_kick(client_id, "malformed ERROR packet")
 				return
@@ -361,7 +361,7 @@ func _handle_hello(client_id: int, state: ClientState, packet: Array) -> void:
 	if state.ready:
 		return
 
-	if packet.size() != 2 or not Protocol.is_int(packet[1]):
+	if packet.size() != 2 or typeof(packet[1]) != TYPE_INT:
 		_kick(client_id, "malformed HELLO")
 		return
 

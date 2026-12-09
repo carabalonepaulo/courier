@@ -38,6 +38,7 @@ var _flat_lookup := FlatLookup.new()
 var _flat_static_lookup := FlatStaticLookup.new()
 var _send_server
 var _send_packet
+var _shape_packet
 
 
 class TwoLookup:
@@ -89,6 +90,7 @@ func _run() -> void:
 	_setup_micro()
 	_bench_path()
 	_bench_lookup()
+	_bench_shape()
 	_bench_validate()
 	_bench_tasks()
 	_bench_invoke_callback()
@@ -213,6 +215,7 @@ func _setup_micro() -> void:
 	_send_server._on_transport_client_connected(1)
 	_send_server._clients[1].ready = true
 	_send_packet = [Protocol.RESULT, 1, 42]
+	_shape_packet = [Protocol.INVOKE, 123, 456, [1, "x"], 789]
 
 
 func mb_path_old(n: int) -> int:
@@ -308,6 +311,44 @@ func _bench_lookup() -> void:
 	measure("v1 actual Registry.lookup", 500000, mb_lookup_registry)
 	measure("v1 hot dispatch (direct table)", 500000, mb_lookup_direct_table)
 	measure("direct two-level (reference)", 500000, mb_lookup_two)
+
+
+func mb_shape_helpers(n: int) -> int:
+	var packet: Array = _shape_packet
+	var acc := 0
+	for i in n:
+		if (
+			packet.size() != 5
+			or not Protocol.is_int(packet[1])
+			or not Protocol.is_int(packet[2])
+			or not Protocol.is_array(packet[3])
+			or not Protocol.is_int(packet[4])
+		):
+			continue
+		acc += 1
+	return acc
+
+
+func mb_shape_inline(n: int) -> int:
+	var packet: Array = _shape_packet
+	var acc := 0
+	for i in n:
+		if (
+			packet.size() != 5
+			or typeof(packet[1]) != TYPE_INT
+			or typeof(packet[2]) != TYPE_INT
+			or typeof(packet[3]) != TYPE_ARRAY
+			or typeof(packet[4]) != TYPE_INT
+		):
+			continue
+		acc += 1
+	return acc
+
+
+func _bench_shape() -> void:
+	tlog("-- packet shape check (INVOKE)")
+	measure("helpers: Protocol.is_*", 300000, mb_shape_helpers)
+	measure("inline: typeof == TYPE_*", 300000, mb_shape_inline)
 
 
 func mb_validate_old(n: int) -> int:
