@@ -43,47 +43,51 @@ Godot 4.7.2 stable, headless, Windows 11, AMD Ryzen 9 5900X:
 
 ```text
 -- path -> ids (per outgoing call)
-legacy: one String.hash()          500000 ops      8.71 ms    17.42 ns/op
-v1 before cache: split + 2 hash    500000 ops    563.73 ms  1127.47 ns/op
-v1 cached: dict lookup             500000 ops    165.34 ms   330.68 ns/op
+legacy: one String.hash()          500000 ops      8.24 ms    16.49 ns/op
+v1 before cache: split + 2 hash    500000 ops    564.33 ms  1128.66 ns/op
+v1 cached: dict lookup             500000 ops    177.13 ms   354.26 ns/op
 
 -- registry lookup (per incoming/outgoing dispatch)
-legacy: direct flat Dictionary     500000 ops     39.40 ms    78.80 ns/op
-v1 actual Registry.lookup          500000 ops    147.53 ms   295.06 ns/op
-v1 hot dispatch (direct table)     500000 ops     77.07 ms   154.15 ns/op
-direct two-level (reference)       500000 ops     40.13 ms    80.26 ns/op
+legacy: direct flat Dictionary     500000 ops     38.81 ms    77.63 ns/op
+v1 actual Registry.lookup          500000 ops    164.49 ms   328.99 ns/op
+v1 hot dispatch (direct table)     500000 ops     77.78 ms   155.55 ns/op
+direct two-level (reference)       500000 ops     43.14 ms    86.27 ns/op
 
 -- argument validation (3 typed args)
-legacy: exact type loop            200000 ops     48.33 ms   241.64 ns/op
-v1: defaults/untyped/int->float    200000 ops    145.96 ms   729.82 ns/op
+legacy: exact type loop            200000 ops     48.83 ms   244.16 ns/op
+v1: defaults/untyped/int->float    200000 ops    147.09 ms   735.42 ns/op
 
 -- task acquire/release with 768 active
-legacy: Array.find(null)            20000 ops     56.00 ms  2800.15 ns/op
-v1: dict + free list               200000 ops    282.70 ms  1413.48 ns/op
+legacy: Array.find(null)            20000 ops     56.83 ms  2841.50 ns/op
+v1: dict + free list               200000 ops    291.90 ms  1459.53 ns/op
 
 -- release with a full free list (768 tasks)
-before: free.has(task) scan          2000 ops     23.29 ms 11646.50 ns/op
-after: pooled flag                  20000 ops     25.44 ms  1271.85 ns/op
+before: free.has(task) scan          2000 ops     24.44 ms 12218.50 ns/op
+after: pooled flag                  20000 ops     26.58 ms  1328.80 ns/op
 
 -- incoming INVOKE completion
-before: lambda + _finish()         200000 ops    110.18 ms   550.91 ns/op
-alternative: stored Callable       200000 ops     67.11 ms   335.57 ns/op
-after: direct field + null check   200000 ops     16.51 ms    82.54 ns/op
+before: lambda + _finish()         200000 ops    108.14 ms   540.70 ns/op
+alternative: stored Callable       200000 ops     69.99 ms   349.96 ns/op
+after: direct field + null check   200000 ops     15.55 ms    77.77 ns/op
+
+-- server response send path
+before: _is_ready + _send_raw      200000 ops    204.93 ms  1024.66 ns/op
+after: inlined _send_to_peer       200000 ops    160.86 ms   804.29 ns/op
 
 -- poll() expiry check with 512 pending tasks and no deadlines
-v1 before skip: scan active          5000 ops    228.25 ms 45650.40 ns/op
-v1: next_deadline skip            1000000 ops    184.59 ms   184.59 ns/op
+v1 before skip: scan active          5000 ops    224.29 ms 44858.80 ns/op
+v1: next_deadline skip            1000000 ops    183.88 ms   183.88 ns/op
 
 -- packet serialization (EXEC, 3 args)
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
 -- ENet loopback, Courier v1
-sequential x100: 696.83 ms, 6967.6 us/invoke, 144 invoke/s, bad=0
-parallel x128: 9.92 ms, 12902 invoke/s, bad=0
+sequential x100: 696.85 ms, 6967.9 us/invoke, 144 invoke/s, bad=0
+parallel x128: 9.99 ms, 12814 invoke/s, bad=0
 
 -- ENet loopback, legacy prototype
-sequential x100: 2076.78 ms, 20767.8 us/invoke, 48 invoke/s, bad=0
-parallel x128: 1773.18 ms, 72 invoke/s, bad=0
+sequential x100: 2076.72 ms, 20767.2 us/invoke, 48 invoke/s, bad=0
+parallel x128: 1773.19 ms, 72 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -101,9 +105,12 @@ process and will differ on a real network.
   scan) to 1.27 µs (`pooled` flag). The old benchmark scenario kept the free
   list nearly empty, so it did not expose this cost; the full-free-list case
   was added for that reason.
-- The incoming INVOKE completion hook went from 551 ns (lambda + `_finish()`)
-  to 83 ns (direct `pending_incoming` decrement). A stored Callable alone was
-  336 ns, so the allocation and the extra call both mattered.
+- The incoming INVOKE completion hook went from ~541 ns (lambda + `_finish()`)
+  to ~78 ns (direct `pending_incoming` decrement). A stored Callable alone was
+  ~350 ns, so the allocation and the extra call both mattered.
+- The server response send path went from ~1.02 µs (`_is_ready` + `_send_raw`
+  wrappers) to ~0.80 µs (inlined `_clients.get`, readiness check, serialize and
+  transport send). `var_to_bytes` is now roughly half of what remains.
 - The EXEC/INVOKE packet grew by 8 bytes because it carries two Variant ints
   instead of one. RESULT/ERROR packets are unchanged.
 - The ENet transport drains up to 256 events per `poll()` instead of one. This

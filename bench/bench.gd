@@ -36,6 +36,8 @@ var _validate_info
 var _two_lookup := TwoLookup.new()
 var _flat_lookup := FlatLookup.new()
 var _flat_static_lookup := FlatStaticLookup.new()
+var _send_server
+var _send_packet
 
 
 class TwoLookup:
@@ -90,6 +92,7 @@ func _run() -> void:
 	_bench_validate()
 	_bench_tasks()
 	_bench_invoke_callback()
+	_bench_server_send()
 	_bench_expiry()
 	_bench_serialization()
 
@@ -205,6 +208,11 @@ func _setup_micro() -> void:
 		Protocol.namespace_id(&"bench"),
 		Protocol.function_id(&"bench_echo")
 	)
+
+	_send_server = Courier.Server.new(Courier.TransportServer.new())
+	_send_server._on_transport_client_connected(1)
+	_send_server._clients[1].ready = true
+	_send_packet = [Protocol.RESULT, 1, 42]
 
 
 func mb_path_old(n: int) -> int:
@@ -447,6 +455,32 @@ func _bench_invoke_callback() -> void:
 	measure("before: lambda + _finish()", 200000, mb_invoke_lambda_finish)
 	measure("alternative: stored Callable", 200000, mb_invoke_stored_finish)
 	measure("after: direct field + null check", 200000, mb_invoke_direct)
+
+
+func _send_to_peer_legacy(peer_id: int, packet: Array) -> bool:
+	if not _send_server._is_ready(peer_id):
+		return false
+	return _send_server._send_raw(peer_id, packet)
+
+
+func mb_server_send_legacy(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc += 1 if _send_to_peer_legacy(1, _send_packet) else 0
+	return acc
+
+
+func mb_server_send(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc += 1 if _send_server._send_to_peer(1, _send_packet) else 0
+	return acc
+
+
+func _bench_server_send() -> void:
+	tlog("-- server response send path")
+	measure("before: _is_ready + _send_raw", 200000, mb_server_send_legacy)
+	measure("after: inlined _send_to_peer", 200000, mb_server_send)
 
 
 func mb_expire_scan(n: int) -> int:

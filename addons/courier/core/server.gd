@@ -191,9 +191,17 @@ func _send_raw(id: int, packet: Array) -> bool:
 
 
 func _send_to_peer(peer_id: int, packet: Array) -> bool:
-	if not _is_ready(peer_id):
+	var state: ClientState = _clients.get(peer_id)
+	if state == null or not state.ready:
 		return false
-	return _send_raw(peer_id, packet)
+
+	var buf := var_to_bytes(packet)
+	if buf.is_empty():
+		_report(Protocol.ErrorCode.INTERNAL, "failed to serialize packet")
+		return false
+
+	_transport.send_to(peer_id, buf)
+	return true
 
 
 func _kick(client_id: int, reason: String) -> void:
