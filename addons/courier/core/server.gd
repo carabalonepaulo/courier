@@ -62,6 +62,8 @@ func stop() -> void:
 ## Services the transport, handshake timeouts and invoke timeouts.
 func poll(dt: float = 0.0) -> void:
 	_transport.poll(dt)
+	if _clients.is_empty():
+		return
 
 	var now := Time.get_ticks_msec()
 	for id in _clients.keys():
@@ -93,7 +95,7 @@ func clients() -> Array[int]:
 ## One-way call. [param target] is an id, an Array of ids, or a Callable filter
 ## that receives an id and returns a bool.
 func exec(target: Variant, fn_path: StringName, args: Array = []) -> void:
-	var ids := Protocol.split_path(fn_path)
+	var ids := _path_ids(fn_path)
 	if ids.is_empty():
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
 		return
@@ -114,7 +116,7 @@ func invoke(target: int, fn_path: StringName, args: Array = [], timeout_ms := 0)
 		_report(Protocol.ErrorCode.DISCONNECTED, "client %d is not connected" % target)
 		return null
 
-	var ids := Protocol.split_path(fn_path)
+	var ids := _path_ids(fn_path)
 	if ids.is_empty():
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
 		return null

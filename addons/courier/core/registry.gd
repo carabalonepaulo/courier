@@ -20,6 +20,8 @@ class MethodInfo extends RefCounted:
 
 
 var _namespaces: Dictionary[int, Dictionary] = {}
+## Flat (ns_id, fn_id) -> MethodInfo table. Hot dispatch reads this directly.
+var functions: Dictionary[int, MethodInfo] = {}
 
 
 ## Registers every callable in [param remote_funcs] under [param ns_name].
@@ -84,19 +86,22 @@ func unregister_path(fn_path: StringName) -> void:
 
 	var funcs: Dictionary = ns["funcs"]
 	funcs.erase(fn_id)
+	functions.erase(_key(ns_id, fn_id))
 	if funcs.is_empty():
 		_namespaces.erase(ns_id)
 
 
 func lookup(ns_id: int, fn_id: int) -> MethodInfo:
-	var ns = _namespaces.get(ns_id)
-	if ns == null:
-		return null
-	return (ns["funcs"] as Dictionary).get(fn_id)
+	return functions.get((ns_id << 32) | (fn_id & 0xFFFFFFFF))
 
 
 func clear() -> void:
 	_namespaces.clear()
+	functions.clear()
+
+
+static func _key(ns_id: int, fn_id: int) -> int:
+	return (ns_id << 32) | (fn_id & 0xFFFFFFFF)
 
 
 ## True when [param args] is acceptable for [param info]. Untyped parameters
@@ -147,7 +152,9 @@ func _register(ns_name: StringName, method: StringName, fn: Callable) -> String:
 			fn_id,
 		]
 
-	funcs[fn_id] = _make_method_info(fn, ns_text, method_name)
+	var info := _make_method_info(fn, ns_text, method_name)
+	funcs[fn_id] = info
+	functions[_key(ns_id, fn_id)] = info
 	return ""
 
 

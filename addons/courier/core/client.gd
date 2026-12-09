@@ -79,7 +79,7 @@ func exec(fn_path: StringName, args: Array = []) -> void:
 		_report(Protocol.ErrorCode.DISCONNECTED, "client is not started")
 		return
 
-	var ids := Protocol.split_path(fn_path)
+	var ids := _path_ids(fn_path)
 	if ids.is_empty():
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
 		return
@@ -97,7 +97,7 @@ func invoke(fn_path: StringName, args: Array = [], timeout_ms := 0) -> Variant:
 		_report(Protocol.ErrorCode.DISCONNECTED, "client is not started")
 		return null
 
-	var ids := Protocol.split_path(fn_path)
+	var ids := _path_ids(fn_path)
 	if ids.is_empty():
 		_report(Protocol.ErrorCode.PROTOCOL, "invalid function path: %s" % fn_path)
 		return null

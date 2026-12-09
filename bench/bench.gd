@@ -1,0 +1,626 @@
+extends SceneTree
+
+## Courier hot-path benchmark.
+##
+##   just bench
+##
+## Compares Courier's current hot path with the original gist prototype on the
+## same machine. The legacy fixture is extracted from the root commit by the
+## justfile into bench/legacy_rpc_tmp.gd (ignored by Git).
+
+const Protocol = preload("res://addons/courier/core/protocol.gd")
+const Registry = preload("res://addons/courier/core/registry.gd")
+const TaskPool = preload("res://addons/courier/core/task_pool.gd")
+
+const LEGACY_PATH := "res://bench/legacy_rpc_tmp.gd"
+const SEQUENTIAL_INVOKES := 100
+const PARALLEL_INVOKES := 128
+
+var pumps: Array[Callable] = []
+var log_file: FileAccess
+var sink := 0
+var failures := 0
+var port_counter := 19300
+
+var _bench_server
+var _flat: Dictionary = {}
+var _two: Dictionary = {}
+var _flat_key := 0
+var _two_ns := 0
+var _two_fn := 0
+var _lookup_registry := Registry.new()
+var _lookup_ns := 0
+var _lookup_fn := 0
+var _validate_registry := Registry.new()
+var _validate_info
+var _two_lookup := TwoLookup.new()
+var _flat_lookup := FlatLookup.new()
+var _flat_static_lookup := FlatStaticLookup.new()
+
+
+class TwoLookup:
+	var data := {}
+
+	func lookup(ns_id: int, fn_id: int):
+		var ns = data.get(ns_id)
+		if ns == null:
+			return null
+		return ns.get(fn_id)
+
+
+class FlatLookup:
+	var data := {}
+
+	func lookup(ns_id: int, fn_id: int):
+		return data.get((ns_id << 32) | (fn_id & 0xFFFFFFFF))
+
+
+class FlatStaticLookup:
+	var data := {}
+
+	func lookup(ns_id: int, fn_id: int):
+		return data.get(_key(ns_id, fn_id))
+
+	static func _key(ns_id: int, fn_id: int) -> int:
+		return (ns_id << 32) | (fn_id & 0xFFFFFFFF)
+
+
+func _initialize() -> void:
+	log_file = FileAccess.open("res://bench/last_run.log", FileAccess.WRITE)
+	_run.call_deferred()
+
+
+func _process(_delta: float) -> bool:
+	for pump in pumps:
+		pump.call()
+	return false
+
+
+func _run() -> void:
+	tlog("Courier benchmark - %s" % Engine.get_version_info().string)
+	tlog("")
+
+	_setup_micro()
+	_bench_path()
+	_bench_lookup()
+	_bench_validate()
+	_bench_tasks()
+	_bench_expiry()
+	_bench_serialization()
+
+	tlog("")
+	await _bench_enet_new()
+	await _bench_enet_legacy()
+
+	tlog("")
+	if failures == 0:
+		tlog("RESULT: PASS")
+	else:
+		tlog("RESULT: FAIL (%d)" % failures)
+
+	await process_frame
+	quit(0 if failures == 0 else 1)
+
+
+# ---------------------------------------------------------------------------
+# Harness
+# ---------------------------------------------------------------------------
+
+
+func tlog(message: String) -> void:
+	print("[bench] ", message)
+	if log_file != null:
+		log_file.store_line(message)
+		log_file.flush()
+
+
+func fail(message: String) -> void:
+	failures += 1
+	tlog("FAIL: " + message)
+
+
+func measure(label: String, iterations: int, fn: Callable) -> void:
+	var started := Time.get_ticks_usec()
+	var result = fn.call(iterations)
+	var elapsed := Time.get_ticks_usec() - started
+	sink ^= int(result)
+	var ns_per_op := float(elapsed) * 1000.0 / float(iterations)
+	tlog("%-32s %8d ops %9.2f ms %8.2f ns/op" % [
+		label,
+		iterations,
+		float(elapsed) / 1000.0,
+		ns_per_op,
+	])
+
+
+func pump(callable: Callable) -> void:
+	pumps.push_back(callable)
+
+
+func wait_until(predicate: Callable, timeout_ms := 5000) -> bool:
+	var started := Time.get_ticks_msec()
+	while not predicate.call():
+		if Time.get_ticks_msec() - started > timeout_ms:
+			return false
+		await process_frame
+	return true
+
+
+func wait_frames(count: int) -> void:
+	for i in count:
+		await process_frame
+
+
+func next_port() -> int:
+	port_counter += 1
+	return port_counter
+
+
+func bench_echo_int(value: int) -> int:
+	return value
+
+
+func bench_echo(a: int, b: String, c: float) -> String:
+	return "%s:%s:%s" % [a, b, c]
+
+
+# ---------------------------------------------------------------------------
+# Micro benchmarks
+# ---------------------------------------------------------------------------
+
+
+func _setup_micro() -> void:
+	_bench_server = Courier.Server.new(Courier.EnetTransportServer.new())
+	_bench_server._path_ids(&"bench.bench_echo_int")
+
+	# 1000 functions over 10 namespaces, to make dictionary lookups realistic.
+	for i in 1000:
+		var path := "ns%d.fn%d" % [i % 10, i]
+		var ids := Protocol.split_path(path)
+		_flat[path.hash()] = i
+		if not _two.has(ids[0]):
+			_two[ids[0]] = {}
+			_two_lookup.data[ids[0]] = {}
+		_two[ids[0]][ids[1]] = i
+		_two_lookup.data[ids[0]][ids[1]] = i
+		var key := (ids[0] << 32) | (ids[1] & 0xFFFFFFFF)
+		_flat_lookup.data[key] = i
+		_flat_static_lookup.data[key] = i
+		_lookup_registry.register_path(path, func(): return 0)
+
+	var hot := Protocol.split_path(&"ns0.fn0")
+	_two_ns = hot[0]
+	_two_fn = hot[1]
+	_flat_key = (&"ns0.fn0").hash()
+	_lookup_ns = hot[0]
+	_lookup_fn = hot[1]
+
+	_validate_registry.register(&"bench", [Callable(self, "bench_echo")])
+	_validate_info = _validate_registry.lookup(
+		Protocol.namespace_id(&"bench"),
+		Protocol.function_id(&"bench_echo")
+	)
+
+
+func mb_path_old(n: int) -> int:
+	var path := &"bench.bench_echo_int"
+	var acc := 0
+	for i in n:
+		acc ^= path.hash()
+	return acc
+
+
+func mb_path_split(n: int) -> int:
+	var path := &"bench.bench_echo_int"
+	var acc := 0
+	for i in n:
+		var ids := Protocol.split_path(path)
+		acc ^= ids[0] ^ ids[1]
+	return acc
+
+
+func mb_path_cached(n: int) -> int:
+	var path := &"bench.bench_echo_int"
+	var acc := 0
+	for i in n:
+		var ids = _bench_server._path_ids(path)
+		acc ^= ids[0] ^ ids[1]
+	return acc
+
+
+func _bench_path() -> void:
+	tlog("-- path -> ids (per outgoing call)")
+	measure("legacy: one String.hash()", 500000, mb_path_old)
+	measure("v1 before cache: split + 2 hash", 500000, mb_path_split)
+	measure("v1 cached: dict lookup", 500000, mb_path_cached)
+
+
+func mb_lookup_flat(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_flat.get(_flat_key))
+	return acc
+
+
+func mb_lookup_two(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_two[_two_ns][_two_fn])
+	return acc
+
+
+func mb_lookup_registry(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_lookup_registry.lookup(_lookup_ns, _lookup_fn) != null)
+	return acc
+
+
+func mb_lookup_direct_table(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(
+			_lookup_registry.functions.get((_lookup_ns << 32) | (_lookup_fn & 0xFFFFFFFF)) != null
+		)
+	return acc
+
+
+func mb_lookup_two_method(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_two_lookup.lookup(_lookup_ns, _lookup_fn) != null)
+	return acc
+
+
+func mb_lookup_flat_method(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_flat_lookup.lookup(_lookup_ns, _lookup_fn) != null)
+	return acc
+
+
+func mb_lookup_flat_static(n: int) -> int:
+	var acc := 0
+	for i in n:
+		acc ^= int(_flat_static_lookup.lookup(_lookup_ns, _lookup_fn) != null)
+	return acc
+
+
+func _bench_lookup() -> void:
+	tlog("-- registry lookup (per incoming/outgoing dispatch)")
+	measure("legacy: direct flat Dictionary", 500000, mb_lookup_flat)
+	measure("legacy shape: method, two-level", 500000, mb_lookup_two_method)
+	measure("v1 shape: method, flat inline key", 500000, mb_lookup_flat_method)
+	measure("v1 shape: method, flat static key", 500000, mb_lookup_flat_static)
+	measure("v1 actual Registry.lookup", 500000, mb_lookup_registry)
+	measure("v1 hot dispatch (direct table)", 500000, mb_lookup_direct_table)
+	measure("direct two-level (reference)", 500000, mb_lookup_two)
+
+
+func mb_validate_old(n: int) -> int:
+	var types := [TYPE_INT, TYPE_STRING, TYPE_FLOAT]
+	var args := [1, "x", 2.5]
+	var acc := 0
+	for i in n:
+		var ok := args.size() == types.size()
+		if ok:
+			for j in args.size():
+				if typeof(args[j]) != types[j]:
+					ok = false
+					break
+		acc += 1 if ok else 0
+	return acc
+
+
+func mb_validate_new(n: int) -> int:
+	var args := [1, "x", 2.5]
+	var acc := 0
+	for i in n:
+		acc += 1 if _validate_registry.validate(_validate_info, args) else 0
+	return acc
+
+
+func _bench_validate() -> void:
+	tlog("-- argument validation (3 typed args)")
+	measure("legacy: exact type loop", 200000, mb_validate_old)
+	measure("v1: defaults/untyped/int->float", 200000, mb_validate_new)
+
+
+func mb_task_old(n: int) -> int:
+	var slots: Array = []
+	slots.resize(1024)
+	for i in 768:
+		slots[i] = i
+
+	var release_slot := 768
+	for i in n:
+		var index := slots.find(null)
+		if index < 0:
+			return -1
+		slots[index] = i
+		slots[release_slot] = null
+		release_slot += 1
+		if release_slot >= 1024:
+			release_slot = 768
+	return release_slot
+
+
+func mb_task_new(n: int) -> int:
+	var pool := TaskPool.new()
+	var tasks: Array = []
+	for i in 768:
+		tasks.append(pool.acquire("bench"))
+
+	var index := 0
+	for i in n:
+		pool.release(tasks[index])
+		tasks[index] = pool.acquire("bench")
+		index += 1
+		if index >= 768:
+			index = 0
+	return pool.size()
+
+
+func _bench_tasks() -> void:
+	tlog("-- task acquire/release with 768 active")
+	measure("legacy: Array.find(null)", 20000, mb_task_old)
+	measure("v1: dict + free list", 200000, mb_task_new)
+
+
+func mb_expire_scan(n: int) -> int:
+	var pool := TaskPool.new()
+	for i in 512:
+		pool.acquire("bench")
+
+	var now := Time.get_ticks_msec()
+	var acc := 0
+	for i in n:
+		for task in pool._active.values():
+			if task.deadline > 0 and now >= task.deadline:
+				acc += 1
+	return acc
+
+
+func mb_expire_new(n: int) -> int:
+	var pool := TaskPool.new()
+	for i in 512:
+		pool.acquire("bench")
+
+	var now := Time.get_ticks_msec()
+	var noop := func(_code, _message): pass
+	for i in n:
+		pool.expire(now, noop)
+	return pool.size()
+
+
+func _bench_expiry() -> void:
+	tlog("-- poll() expiry check with 512 pending tasks and no deadlines")
+	measure("v1 before skip: scan active", 5000, mb_expire_scan)
+	measure("v1: next_deadline skip", 1000000, mb_expire_new)
+
+
+func mb_serialize_old(n: int) -> int:
+	var packet := [0, (&"bench.bench_echo_int").hash(), [1, "x", 2.5]]
+	var acc := 0
+	for i in n:
+		acc += var_to_bytes(packet).size()
+	return acc
+
+
+func mb_serialize_new(n: int) -> int:
+	var ids := Protocol.split_path(&"bench.bench_echo_int")
+	var packet := [0, ids[0], ids[1], [1, "x", 2.5]]
+	var acc := 0
+	for i in n:
+		acc += var_to_bytes(packet).size()
+	return acc
+
+
+func _bench_serialization() -> void:
+	var ids := Protocol.split_path(&"bench.bench_echo_int")
+	var old_packet := [0, (&"bench.bench_echo_int").hash(), [1, "x", 2.5]]
+	var new_packet := [0, ids[0], ids[1], [1, "x", 2.5]]
+	var old_size := var_to_bytes(old_packet).size()
+	var new_size := var_to_bytes(new_packet).size()
+	tlog("-- packet serialization (EXEC, 3 args)")
+	tlog("payload size: legacy %d bytes, v1 %d bytes (+%d)" % [
+		old_size,
+		new_size,
+		new_size - old_size,
+	])
+	measure("legacy: var_to_bytes", 100000, mb_serialize_old)
+	measure("v1: var_to_bytes", 100000, mb_serialize_new)
+
+
+# ---------------------------------------------------------------------------
+# End-to-end ENet
+# ---------------------------------------------------------------------------
+
+
+func _bench_enet_new() -> void:
+	tlog("-- ENet loopback, Courier v1")
+
+	var port := next_port()
+	var server_options := Courier.ServerOptions.new()
+	server_options.host = "127.0.0.1"
+	server_options.port = port
+	server_options.max_clients = 2
+
+	var server := Courier.Server.new(Courier.EnetTransportServer.new(), server_options)
+	server.register(&"bench", [Callable(self, "bench_echo_int")])
+	server.error.connect(func(code, message): fail("new server: %s %s" % [code, message]))
+	if server.start() != OK:
+		fail("new server failed to start")
+		return
+
+	var client_options := Courier.ClientOptions.new()
+	client_options.host = "127.0.0.1"
+	client_options.port = port
+	var client := Courier.Client.new(Courier.EnetTransportClient.new(), client_options)
+	client.error.connect(func(code, message): fail("new client: %s %s" % [code, message]))
+
+	pump(server.poll.bind(0.0))
+	pump(client.poll.bind(0.0))
+
+	var connected := [false]
+	client.connected.connect(func(): connected[0] = true)
+	client.start()
+
+	var ready := await wait_until(func(): return connected[0], 5000)
+	if not ready:
+		fail("new client did not connect")
+		client.stop()
+		server.stop()
+		pumps.clear()
+		await wait_frames(2)
+		return
+
+	var started := Time.get_ticks_usec()
+	var bad := 0
+	for i in SEQUENTIAL_INVOKES:
+		var result = await client.invoke(&"bench.bench_echo_int", [i], 5000)
+		if result != i:
+			bad += 1
+	var elapsed := Time.get_ticks_usec() - started
+	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
+		SEQUENTIAL_INVOKES,
+		float(elapsed) / 1000.0,
+		float(elapsed) / SEQUENTIAL_INVOKES,
+		float(SEQUENTIAL_INVOKES) * 1000000.0 / float(elapsed),
+		bad,
+	])
+	if bad != 0:
+		fail("new sequential benchmark had %d bad results" % bad)
+
+	var remaining := [PARALLEL_INVOKES]
+	var bad_parallel := [0]
+	started = Time.get_ticks_usec()
+	for i in PARALLEL_INVOKES:
+		_parallel_new(client, i, remaining, bad_parallel)
+	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
+	elapsed = Time.get_ticks_usec() - started
+	if all_done:
+		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
+			PARALLEL_INVOKES,
+			float(elapsed) / 1000.0,
+			float(PARALLEL_INVOKES) * 1000000.0 / float(elapsed),
+			bad_parallel[0],
+		])
+	else:
+		fail("new parallel benchmark timed out (%d/%d)" % [
+			remaining[0],
+			PARALLEL_INVOKES,
+		])
+	if bad_parallel[0] != 0:
+		fail("new parallel benchmark had %d bad results" % bad_parallel[0])
+
+	client.stop()
+	server.stop()
+	pumps.clear()
+	await wait_frames(2)
+
+
+func _parallel_new(client, index: int, remaining: Array, bad: Array) -> void:
+	var result = await client.invoke(&"bench.bench_echo_int", [index], 5000)
+	if result != index:
+		bad[0] += 1
+	remaining[0] -= 1
+
+
+func _bench_enet_legacy() -> void:
+	if not FileAccess.file_exists(LEGACY_PATH):
+		tlog("-- ENet loopback, legacy prototype: fixture missing")
+		return
+
+	var Legacy = load(LEGACY_PATH)
+	if Legacy == null:
+		fail("could not load legacy fixture")
+		return
+
+	tlog("-- ENet loopback, legacy prototype")
+	var port := next_port()
+	var legacy_server = Legacy.Server.new("127.0.0.1", port, 2, Legacy.EnetTransportServer.new())
+	var funcs: Array[Callable] = [Callable(self, "bench_echo_int")]
+	legacy_server.register(&"bench", funcs)
+	if legacy_server.start() != OK:
+		fail("legacy server failed to start")
+		return
+
+	var legacy_client = Legacy.Client.new("127.0.0.1", port, Legacy.EnetTransportClient.new())
+	legacy_client.start()
+
+	pump(legacy_server.poll.bind(0.0))
+	pump(legacy_client.poll.bind(0.0))
+
+	var connected := [false]
+	legacy_client.connected.connect(func(): connected[0] = true)
+	var ready := await wait_until(func(): return connected[0], 5000)
+	if not ready:
+		fail("legacy client did not connect")
+		_legacy_cleanup(legacy_server, legacy_client)
+		return
+
+	var started := Time.get_ticks_usec()
+	var bad := 0
+	for i in SEQUENTIAL_INVOKES:
+		var result = await legacy_client.invoke(&"bench.bench_echo_int", [i])
+		if result != i:
+			bad += 1
+	var elapsed := Time.get_ticks_usec() - started
+	tlog("sequential x%d: %.2f ms, %.1f us/invoke, %.0f invoke/s, bad=%d" % [
+		SEQUENTIAL_INVOKES,
+		float(elapsed) / 1000.0,
+		float(elapsed) / SEQUENTIAL_INVOKES,
+		float(SEQUENTIAL_INVOKES) * 1000000.0 / float(elapsed),
+		bad,
+	])
+	if bad != 0:
+		fail("legacy sequential benchmark had %d bad results" % bad)
+
+	var remaining := [PARALLEL_INVOKES]
+	var bad_parallel := [0]
+	started = Time.get_ticks_usec()
+	for i in PARALLEL_INVOKES:
+		_parallel_legacy(legacy_client, i, remaining, bad_parallel)
+	var all_done := await wait_until(func(): return remaining[0] == 0, 10000)
+	elapsed = Time.get_ticks_usec() - started
+	if all_done:
+		tlog("parallel x%d: %.2f ms, %.0f invoke/s, bad=%d" % [
+			PARALLEL_INVOKES,
+			float(elapsed) / 1000.0,
+			float(PARALLEL_INVOKES) * 1000000.0 / float(elapsed),
+			bad_parallel[0],
+		])
+	else:
+		fail("legacy parallel benchmark timed out (%d/%d)" % [
+			remaining[0],
+			PARALLEL_INVOKES,
+		])
+	if bad_parallel[0] != 0:
+		fail("legacy parallel benchmark had %d bad results" % bad_parallel[0])
+
+	_legacy_cleanup(legacy_server, legacy_client)
+
+
+func _parallel_legacy(client, index: int, remaining: Array, bad: Array) -> void:
+	var result = await client.invoke(&"bench.bench_echo_int", [index])
+	if result != index:
+		bad[0] += 1
+	remaining[0] -= 1
+
+
+func _legacy_cleanup(legacy_server, legacy_client) -> void:
+	# The prototype's stop() can await a signal that already fired; destroy the
+	# hosts directly. This fixture is dev-only and intentionally not reused.
+	if legacy_client != null and legacy_client._transport != null:
+		var client_host = legacy_client._transport._enet_host
+		if client_host != null:
+			client_host.destroy()
+			legacy_client._transport._enet_host = null
+	if legacy_server != null and legacy_server._transport != null:
+		var server_host = legacy_server._transport._enet_host
+		if server_host != null:
+			server_host.destroy()
+			legacy_server._transport._enet_host = null
+	pumps.clear()
+	await wait_frames(2)

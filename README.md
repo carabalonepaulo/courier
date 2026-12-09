@@ -44,6 +44,7 @@ Recipes:
 | `just import` | Generate `.godot/` and register the `Courier` global class. |
 | `just test` | Run the headless suite (ENet, WebSocket, limits, security). |
 | `just build` | Build `dist/courier-<version>.zip` for the Asset Library. |
+| `just bench` | Compare the hot path with the original gist prototype. |
 | `just check` | Run tests and build the zip. |
 | `just clean` | Remove `.godot/` and `dist/`. |
 
@@ -52,6 +53,12 @@ the gist; the current code is the v1 rewrite.
 
 Godot's generated `.uid` sidecars are ignored by Git and excluded from the
 bundle.
+
+## Performance
+
+`just bench` compares Courier's hot path with the original prototype using the
+same process and the same ENet echo function. See
+[`bench/README.md`](bench/README.md) for the methodology and a sample result.
 
 ## License
 

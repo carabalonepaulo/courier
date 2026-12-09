@@ -1,5 +1,7 @@
 .godot/
 dist/
 tests/last_run.log
+bench/last_run.log
+bench/legacy_rpc_tmp.gd
 *.tmp
 *.uid

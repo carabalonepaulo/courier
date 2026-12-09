@@ -12,6 +12,7 @@ signal error(code: int, message: String)
 var _registry := Registry.new()
 var _sender_id := -1
 var _max_packet_size := Protocol.MAX_PACKET_SIZE
+var _path_cache: Dictionary[StringName, Array] = {}
 
 
 ## Registers every callable in [param remote_funcs] under [param ns_name].
@@ -46,6 +47,18 @@ func sender_id() -> int:
 	return _sender_id
 
 
+## Splits a path once per distinct StringName and caches the result. RPC calls
+## usually hit the same small set of paths every frame.
+func _path_ids(fn_path: StringName) -> Array:
+	var cached = _path_cache.get(fn_path)
+	if cached != null:
+		return cached
+
+	var ids := Protocol.split_path(fn_path)
+	_path_cache[fn_path] = ids
+	return ids
+
+
 func _dispatch_request(
 	action: int,
 	packet: Array,
@@ -56,7 +69,8 @@ func _dispatch_request(
 	var fn_id: int = packet[2]
 	var args: Array = packet[3]
 	var task_id: int = packet[4] if action == Protocol.INVOKE else -1
-	var info := _registry.lookup(ns_id, fn_id)
+	# Inline the hot lookup: (ns_id, fn_id) packed into one 64-bit key.
+	var info = _registry.functions.get((ns_id << 32) | (fn_id & 0xFFFFFFFF))
 
 	if info == null:
 		var message := "unknown function (ns=%d fn=%d)" % [ns_id, fn_id]

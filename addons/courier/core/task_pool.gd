@@ -13,6 +13,7 @@ var max_active := 0
 var _active: Dictionary[int, Task] = {}
 var _free: Array[Task] = []
 var _next_id := 1
+var _next_deadline := 0
 
 
 ## Allocates a task or returns null when [member max_active] is reached.
@@ -34,6 +35,8 @@ func acquire(path: String, deadline := 0) -> Task:
 	task.path = path
 	task.deadline = deadline
 	_active[task.id] = task
+	if deadline > 0 and (_next_deadline == 0 or deadline < _next_deadline):
+		_next_deadline = deadline
 	return task
 
 
@@ -72,21 +75,38 @@ func free_count() -> int:
 ## Expires tasks whose deadline has passed. [param report] receives
 ## (code, message) for each expired task.
 func expire(now: int, report: Callable) -> void:
+	# _next_deadline is a lower bound: it can be in the past after the earliest
+	# task completes early, but never later than the earliest pending deadline.
+	if _active.is_empty():
+		_next_deadline = 0
+		return
+	if _next_deadline == 0 or now < _next_deadline:
+		return
+
+	var next := 0
 	for id in _active.keys():
-		var task: Task = _active[id]
-		if task.deadline <= 0 or now < task.deadline:
+		var task = _active.get(id)
+		if task == null or task.deadline <= 0:
 			continue
 
-		_active.erase(id)
-		if report.is_valid():
-			report.call(Protocol.ErrorCode.TIMEOUT, "invoke timed out: %s" % task.path)
-		task.complete(null)
+		if now >= task.deadline:
+			_active.erase(id)
+			if report.is_valid():
+				report.call(Protocol.ErrorCode.TIMEOUT, "invoke timed out: %s" % task.path)
+			task.complete(null)
+		elif next == 0 or task.deadline < next:
+			next = task.deadline
+
+	_next_deadline = next
 
 
 ## Fails every pending task (disconnect, stop, restart).
 func fail_all(report: Callable, code: int, reason: String) -> void:
+	_next_deadline = 0
 	for id in _active.keys():
-		var task: Task = _active[id]
+		var task = _active.get(id)
+		if task == null:
+			continue
 		_active.erase(id)
 		if report.is_valid():
 			report.call(code, "%s: %s" % [reason, task.path])
@@ -95,7 +115,10 @@ func fail_all(report: Callable, code: int, reason: String) -> void:
 
 ## Drops every pending task without emitting errors. Used only on shutdown.
 func clear() -> void:
+	_next_deadline = 0
 	for id in _active.keys():
-		var task: Task = _active[id]
+		var task = _active.get(id)
+		if task == null:
+			continue
 		_active.erase(id)
 		task.complete(null)
