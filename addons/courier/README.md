@@ -122,6 +122,8 @@ client.is_ready() # true after the handshake
 - `poll(delta)` spends at most `options.poll_budget_ms` on packet processing.
   Remaining packets are deferred to the next poll; a single handler is not
   preempted.
+- `stop()` is awaitable. WebSocket transports finish the close handshake/TLS
+  shutdown while the main loop keeps polling; they force-close after 1 second.
 - Signals: `connected`, `disconnected`, `error(code, message)`.
 
 ### Server
@@ -146,6 +148,8 @@ var value = await server.invoke(client_id, &"game.ping", [], 2000)
 - `poll(delta)` spends at most `options.poll_budget_ms` on packet processing.
   Remaining packets and per-client housekeeping are deferred; a single handler is
   not preempted.
+- `stop()` is awaitable. WebSocket transports finish the close handshake/TLS
+  shutdown while the main loop keeps polling; they force-close after 1 second.
 - `sender_id()` returns the client id while a handler is running **synchronously**.
 - Signals: `client_connected(id)`, `client_disconnected(id)`, `error(code, message)`.
 
@@ -243,6 +247,10 @@ queue. A large burst can still make one `WebSocketPeer.poll()` exceed
 `poll_budget_ms`; the budget is checked between `poll_once()` calls, not inside
 Godot's peer poll.
 
+WebSocket shutdown is graceful: `stop()` sends close frames and keeps polling
+until the close handshake/TLS shutdown completes, with a 1-second force-close
+fallback. Await it while the main loop is still running.
+
 ### Custom transports
 
 Subclass `Courier.TransportClient` or `Courier.TransportServer` and implement the
@@ -264,6 +272,11 @@ processed one unit (one event, packet or tick) and `false` when there is no work
 The base `poll_once` calls `poll(dt)` once and returns `false`, so custom
 transports written for the old one-method contract keep working — but they do
 not enforce the budget until they override `poll_once`.
+
+`close()` should start a graceful shutdown and emit `closed` when it finishes.
+Custom transports that need the main loop/TLS close frames should progress the
+shutdown from `poll_once` and emit `closed` after a timeout at the latest.
+`Client.stop()`/`Server.stop()` await that signal.
 
 Client transports emit `connected`, `disconnected`, `packet_received(PackedByteArray)`,
 `error`, and `closed`. Server transports emit `client_connected(id)`,

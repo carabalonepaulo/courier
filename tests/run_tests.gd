@@ -140,11 +140,11 @@ func has_error(code: int) -> bool:
 func cleanup(server, client, extra: Array = []) -> void:
 	for c in extra:
 		if c != null:
-			c.stop()
+			await c.stop()
 	if client != null:
-		client.stop()
+		await client.stop()
 	if server != null:
-		server.stop()
+		await server.stop()
 
 	pumps.clear()
 	clear_errors()
@@ -581,7 +581,7 @@ func test_enet_basic() -> void:
 	var pending := [null]
 	call_client_value(client, &"t.s_slow2", [], pending, 0)
 	await wait_frames(3)
-	client.stop()
+	await client.stop()
 	await wait_frames(3)
 	check_eq(pending[0], null, "pending invoke fails on disconnect")
 	check(has_error(Courier.ErrorCode.DISCONNECTED), "disconnect reports an error")
@@ -1007,7 +1007,7 @@ func test_websocket_clients() -> void:
 		var broadcast := await wait_until(func(): return ws_events.size() == 3, 3000)
 		check(broadcast, "websocket broadcast reaches every client")
 
-		clients[0].stop()
+		await clients[0].stop()
 		var removed := await wait_until(func(): return server.clients().size() == 2, 3000)
 		check(removed, "websocket disconnect is observed")
 
@@ -1020,8 +1020,8 @@ func test_websocket_clients() -> void:
 		check_eq(bad[0], 0, "websocket burst values after disconnect")
 
 	for client in clients:
-		client.stop()
-	server.stop()
+		await client.stop()
+	await server.stop()
 	pumps.clear()
 	clear_errors()
 	server_ref = null
@@ -1048,7 +1048,7 @@ func test_websocket_failure() -> void:
 	check(got_error, "websocket connection failure reports an error")
 	check(not client.is_ready(), "failed websocket client is not ready")
 
-	client.stop()
+	await client.stop()
 	pumps.clear()
 	clear_errors()
 	await wait_frames(2)

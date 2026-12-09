@@ -7,6 +7,7 @@ extends "res://addons/courier/transport/transport_server.gd"
 const MAX_PACKETS_PER_TICK := 8
 const BUFFER_SIZE := Protocol.MAX_PACKET_SIZE
 const MAX_PENDING_BYTES := Protocol.MAX_PACKET_SIZE * 2
+const CLOSE_TIMEOUT_MS := 1000
 
 var _secure := false
 var _tls_options: TLSOptions
@@ -17,6 +18,8 @@ var _connected: Dictionary[int, bool] = {}
 var _max_clients := 0
 var _next_id := 0
 var _max_packets_per_tick := MAX_PACKETS_PER_TICK
+var _closing := false
+var _close_started := 0
 
 ## Peers that reported at least one queued packet, so they can be served
 ## without polling every connection per packet.
@@ -44,6 +47,8 @@ func _init(
 
 func open(host: String, port: int, max_clients: int) -> Error:
 	_closed = false
+	_closing = false
+	_close_started = 0
 	if _server != null:
 		_server.stop()
 		_server = null
@@ -82,6 +87,10 @@ func poll(dt: float) -> void:
 
 
 func poll_once(_dt: float) -> bool:
+	if _closing:
+		_poll_closing()
+		return not _closed
+
 	if _server == null:
 		return false
 
@@ -261,10 +270,58 @@ func kick(id: int) -> void:
 
 
 func close() -> void:
+	if _closing:
+		return
+
+	_closing = true
+	_close_started = Time.get_ticks_msec()
 	if _server != null:
 		_server.stop()
 		_server = null
 
+	_ready_peers.clear()
+	_queued.clear()
+	_pending.clear()
+	_pending_bytes.clear()
+
+	for peer in _peers.values():
+		(peer as WebSocketPeer).close()
+	for peer in _tls.values():
+		(peer as StreamPeerTLS).disconnect_from_stream()
+
+	if _peers.is_empty() and _tls.is_empty():
+		_finish_close()
+
+
+func _poll_closing() -> void:
+	for peer_id in _peers.keys():
+		var peer := _peers[peer_id] as WebSocketPeer
+		if peer == null:
+			_disconnect_peer(peer_id)
+			continue
+		peer.poll()
+		if peer.get_ready_state() == WebSocketPeer.STATE_CLOSED:
+			_disconnect_peer(peer_id)
+
+	for peer_id in _tls.keys():
+		var tls := _tls[peer_id] as StreamPeerTLS
+		if tls == null:
+			_close_peer(peer_id)
+			continue
+		tls.poll()
+		match tls.get_status():
+			StreamPeerTLS.STATUS_ERROR, \
+			StreamPeerTLS.STATUS_ERROR_HOSTNAME_MISMATCH, \
+			StreamPeerTLS.STATUS_DISCONNECTED:
+				_close_peer(peer_id)
+
+	if _peers.is_empty() and _tls.is_empty():
+		_finish_close()
+	elif Time.get_ticks_msec() - _close_started >= CLOSE_TIMEOUT_MS:
+		_finish_close()
+
+
+func _finish_close() -> void:
 	for peer in _peers.values():
 		(peer as WebSocketPeer).close()
 	for peer in _tls.values():
@@ -277,6 +334,7 @@ func close() -> void:
 	_queued.clear()
 	_pending.clear()
 	_pending_bytes.clear()
+	_closing = false
 	_notify_closed()
 
 

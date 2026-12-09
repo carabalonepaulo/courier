@@ -104,28 +104,28 @@ v1: next_deadline check (inline)  1000000 ops     56.08 ms    56.08 ns/op
 payload size: legacy 60 bytes, v1 68 bytes (+8)
 
 -- ENet loopback, Courier v1 (poll budget 2.0 ms)
-new sequential poll: avg 83.2 us, max 168.0 us, n=201 (budget 2.0 ms)
-sequential x100: 696.86 ms, 6968.6 us/invoke, 144 invoke/s, bad=0
-new parallel poll: avg 1019.7 us, max 2632.0 us, n=9 (budget 2.0 ms)
-parallel x256: 28.31 ms, 9043 invoke/s, bad=0
+new sequential poll: avg 86.8 us, max 178.0 us, n=201 (budget 2.0 ms)
+sequential x100: 696.83 ms, 6968.3 us/invoke, 144 invoke/s, bad=0
+new parallel poll: avg 1035.4 us, max 2618.0 us, n=9 (budget 2.0 ms)
+parallel x256: 28.41 ms, 9010 invoke/s, bad=0
 
 -- ENet loopback, Courier v1 (budget off)
-new sequential poll: avg 89.2 us, max 174.0 us, n=201 (budget off)
-sequential x100: 696.83 ms, 6968.3 us/invoke, 144 invoke/s, bad=0
-new parallel poll: avg 2889.3 us, max 2964.0 us, n=3 (budget off)
-parallel x256: 12.44 ms, 20572 invoke/s, bad=0
+new sequential poll: avg 85.4 us, max 147.0 us, n=201 (budget off)
+sequential x100: 696.92 ms, 6969.2 us/invoke, 143 invoke/s, bad=0
+new parallel poll: avg 3076.0 us, max 3293.0 us, n=3 (budget off)
+parallel x256: 12.97 ms, 19738 invoke/s, bad=0
 
 -- WebSocket loopback, Courier v1 (poll budget 2.0 ms)
-new sequential poll: avg 84.7 us, max 188.0 us, n=199 (budget 2.0 ms)
-sequential x100: 689.97 ms, 6899.7 us/invoke, 145 invoke/s, bad=0
-new parallel poll: avg 1748.6 us, max 7493.0 us, n=11 (budget 2.0 ms)
-parallel x256: 35.64 ms, 7182 invoke/s, bad=0
+new sequential poll: avg 85.2 us, max 142.0 us, n=199 (budget 2.0 ms)
+sequential x100: 689.96 ms, 6899.6 us/invoke, 145 invoke/s, bad=0
+new parallel poll: avg 1733.7 us, max 7311.0 us, n=11 (budget 2.0 ms)
+parallel x256: 35.52 ms, 7206 invoke/s, bad=0
 
 -- ENet loopback, legacy prototype (no budget)
-legacy sequential poll: avg 38.1 us, max 120.0 us, n=601 (budget off)
-sequential x100: 2076.74 ms, 20767.4 us/invoke, 48 invoke/s, bad=0
-legacy parallel poll: avg 24.1 us, max 2110.0 us, n=1027 (budget off)
-parallel x256: 3539.54 ms, 72 invoke/s, bad=0
+legacy sequential poll: avg 40.2 us, max 329.0 us, n=601 (budget off)
+sequential x100: 2076.76 ms, 20767.6 us/invoke, 48 invoke/s, bad=0
+legacy parallel poll: avg 25.1 us, max 2814.0 us, n=1027 (budget off)
+parallel x256: 3539.48 ms, 72 invoke/s, bad=0
 ```
 
 Microbenchmarks are noisy; treat them as relative orders of magnitude, not
@@ -167,17 +167,21 @@ process and will differ on a real network.
   instead of one. Serialization time is unchanged. RESULT/ERROR are unchanged.
 - **ENet / poll budget**: the budget lives only in `Client.poll()`/`Server.poll()`;
   transports expose `poll_once()` and never see time. With 256 parallel invokes,
-  the default 2 ms budget produced a **max poll of 2.632 ms** (best-effort: one
+  the default 2 ms budget produced a **max poll of 2.618 ms** (best-effort: one
   event/batch can overshoot) and 9.0k invoke/s; without a budget the same run hit
-  **2.964 ms** and 20.6k invoke/s. The legacy prototype reached ~2.1 ms max but
+  **3.293 ms** and 19.7k invoke/s. The legacy prototype reached ~2.8 ms max but
   only 72 invoke/s and needed 1027 polls for the same 256 invokes. A single
   synchronous handler cannot be preempted, so the cap is between `poll_once()`
   calls, not a hard real-time bound. Synchronous loopback stayed at 144 invoke/s.
 - **WebSocket**: the server now uses a ready-queue of peers with pending packets
   instead of polling every peer for every packet. In the same 256-parallel test
-  it reached 7.2k invoke/s with **max poll 7.493 ms** under the 2 ms budget. That
+  it reached 7.2k invoke/s with **max poll 7.311 ms** under the 2 ms budget. That
   overshoot comes from a single `WebSocketPeer.poll()` ingesting a burst; the RPC
   loop cannot preempt inside Godot's peer poll. Sequential stayed at 145 invoke/s
-  with max poll 188 µs. The WS suite also covers multiple clients, broadcast,
+  with max poll 142 µs. The WS suite also covers multiple clients, broadcast,
   disconnect, a 64-invoke burst, connection failure and `wss://` with a
   self-signed certificate.
+- **Shutdown**: WebSocket close is graceful. `close()` sends close frames and
+  `poll_once()` progresses the handshake/TLS shutdown; `closed` is emitted when
+  done or after a 1 s fallback. The suite awaits `stop()` while both peers keep
+  polling and exits without mbedtls shutdown errors.

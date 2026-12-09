@@ -983,8 +983,8 @@ func _bench_new(
 	if bad_parallel[0] != 0:
 		fail("new parallel benchmark had %d bad results" % bad_parallel[0])
 
-	client.stop()
-	server.stop()
+	await client.stop()
+	await server.stop()
 	pumps.clear()
 	await wait_frames(2)
 
