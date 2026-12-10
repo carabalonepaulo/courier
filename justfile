@@ -20,13 +20,9 @@ test: import
 build:
     "{{godot}}" --headless --path . --script res://tools/build.gd
 
-# Compare the current hot path with the original gist prototype.
-bench:
-    rm -f bench/legacy_rpc_tmp.gd
-    "{{godot}}" --headless --path . --editor --quit
-    git show $(git rev-list --max-parents=0 HEAD):rpc.gd > bench/legacy_rpc_tmp.gd
+# Compare Courier with Godot's native @rpc end to end.
+bench: import
     "{{godot}}" --headless --path . --script res://bench/bench.gd
-    rm -f bench/legacy_rpc_tmp.gd
 
 # Full check: tests + package.
 check: test build

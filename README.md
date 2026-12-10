@@ -26,15 +26,16 @@ poll budget, validation and timeouts that native RPC does not:
 | --- | --- | --- |
 | Courier + ENet, no budget | 144 invoke/s | ~20.5k invoke/s |
 | Courier + ENet, 2 ms budget | 144 invoke/s | ~9k invoke/s |
-| Courier + TCP, no budget | 144 invoke/s | ~20.9k invoke/s |
+| Courier + TCP, no budget | 144 invoke/s | ~21k invoke/s |
 | Godot native `@rpc` | 143 invoke/s | ~18.5k invoke/s |
 
 Native `@rpc` has no `invoke()`, so the benchmark adds a callback RPC carrying
 the result — the same round trip as `INVOKE`/`RESULT`. It also has no poll
 budget: its max poll was 3.4–5.1 ms, versus ~2.7 ms for Courier's best-effort
 2 ms budget. These are loopback numbers for an `int` echo; real networks and
-payloads will differ. See [`bench/README.md`](bench/README.md) for methodology,
-WebSocket/TLS numbers and per-phase costs.
+payloads will differ. The same benchmark also covers one-way `exec` (~30k
+exec/s for Courier vs ~32.5k for native). See
+[`bench/README.md`](bench/README.md) for methodology and the native comparison.
 
 ## License
 

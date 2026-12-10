@@ -11,6 +11,21 @@ class Task extends RefCounted:
 
 var _pending: Dictionary[int, Task] = {}
 var _next_token := 0
+var _exec_count := 0
+var _exec_last := 0
+
+
+func exec(value: int) -> void:
+	rpc_id(1, "bench_exec_int", value)
+
+
+func get_exec_count() -> int:
+	return _exec_count
+
+
+func reset_exec_count() -> void:
+	_exec_count = 0
+	_exec_last = 0
 
 
 func invoke(value: int) -> int:
@@ -27,6 +42,12 @@ func invoke(value: int) -> int:
 func bench_echo_int(value: int, token: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	rpc_id(sender, "bench_result", token, value)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func bench_exec_int(value: int) -> void:
+	_exec_count += 1
+	_exec_last = value
 
 
 @rpc("any_peer", "call_remote", "reliable")
