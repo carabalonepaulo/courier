@@ -87,18 +87,6 @@ static func split_path(fn_path: StringName) -> Array[int]:
 	return ids
 
 
-static func is_int(value: Variant) -> bool:
-	return typeof(value) == TYPE_INT
-
-
-static func is_array(value: Variant) -> bool:
-	return typeof(value) == TYPE_ARRAY
-
-
-static func is_string(value: Variant) -> bool:
-	return typeof(value) == TYPE_STRING
-
-
 static func error_name(code: int) -> String:
 	if code >= 0 and code < ERROR_NAMES.size():
 		return ERROR_NAMES[code]

@@ -49,23 +49,6 @@ func sender_id() -> int:
 	return _sender_id
 
 
-## Splits a path once per distinct StringName and caches the result. RPC calls
-## usually hit the same small set of paths every frame. Hot call sites inline
-## this lookup; this method remains for cold paths and benchmarks.
-func _path_pair(fn_path: StringName) -> Vector2i:
-	var pair: Vector2i = _path_cache.get(fn_path, INVALID_PATH_PAIR)
-	if pair != INVALID_PATH_PAIR:
-		return pair
-
-	var ids := Protocol.split_path(fn_path)
-	if ids.is_empty():
-		return INVALID_PATH_PAIR
-
-	pair = Vector2i(ids[0], ids[1])
-	_path_cache[fn_path] = pair
-	return pair
-
-
 func _make_deadline(budget_ms: float) -> int:
 	if budget_ms > 0.0:
 		return Time.get_ticks_usec() + int(budget_ms * 1000.0)
