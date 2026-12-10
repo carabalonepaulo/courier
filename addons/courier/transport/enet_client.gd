@@ -73,6 +73,13 @@ func send(buf: PackedByteArray) -> void:
 	_peer.send(0, buf, ENetPacketPeer.FLAG_RELIABLE)
 
 
+## Sends queued ENet packets immediately. Peer.poll() calls this once per tick;
+## the benchmark uses it to release an exec burst in the same frame.
+func flush() -> void:
+	if _enet_host != null:
+		_enet_host.flush()
+
+
 func close() -> void:
 	if _peer != null:
 		_peer.peer_disconnect_now()

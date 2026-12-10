@@ -88,6 +88,12 @@ func send_to(target: Variant, buf: PackedByteArray) -> void:
 					(_peers[id] as ENetPacketPeer).send(0, buf, ENetPacketPeer.FLAG_RELIABLE)
 
 
+## Sends queued ENet packets immediately. Server.poll() calls this once per tick.
+func flush() -> void:
+	if _enet_host != null:
+		_enet_host.flush()
+
+
 func kick(id: int) -> void:
 	var peer := _peers.get(id) as ENetPacketPeer
 	if peer == null:
